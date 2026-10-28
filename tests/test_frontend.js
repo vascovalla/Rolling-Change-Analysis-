@@ -160,8 +160,8 @@ async function ui() {
     assert.equal(await page.locator('#rc-chart-first').isVisible(),false);
     await page.click('[data-rc-range="1m"]');
     assert.equal(await page.inputValue('#rc-from'),shifted(new Date().toISOString().slice(0,10),'1m'));
-    await page.click('[data-rc-range="all"]');
-    assert.equal(await page.inputValue('#rc-from'),'');
+    await page.click('[data-rc-range="18m"]');
+    assert.equal(await page.inputValue('#rc-from'),shifted(new Date().toISOString().slice(0,10),'18m'));
 
     // Debounced server name search and remembered-catalog fallback.
     const beforeSearch = searches.length;
@@ -308,8 +308,8 @@ async function ui() {
     assert.equal(await page.inputValue('#rc-mode'),'abs');
     assert.equal(await page.inputValue('#rc-axes'),'same','axis choice persists on reload');
     assert.equal(await page.locator('[data-rc-price-scale=raw]').getAttribute('aria-pressed'),'true','explicit scale survives reload');
-    assert.equal(await page.inputValue('#rc-from'),'2026-01-05');
-    assert.equal(await page.inputValue('#rc-to'),'2026-01-06');
+    assert.equal(await page.inputValue('#rc-from'),shifted(new Date().toISOString().slice(0,10),'18m'),'reload starts at 18M despite previously saved custom dates');
+    assert.equal(await page.inputValue('#rc-to'),new Date().toISOString().slice(0,10));
     assert.equal(await page.inputValue('#rc-first'),'1m');
     await page.evaluate(()=>{
       const key='jcap.rolling-analysis.settings.v1',settings=JSON.parse(localStorage.getItem(key));
@@ -319,8 +319,9 @@ async function ui() {
     assert.equal(await page.locator('[data-rc-price-scale=pct]').getAttribute('aria-pressed'),'true','old rebasing preferences migrate to returns');
     assert.equal(await page.locator('[data-rc-price-scale=rebase]').count(),0);
     await page.click('[data-rc-price-scale=raw]');
-    await page.click('[data-rc-range="all"]'); await analyze();
-    assert.equal((+new Date(calls.at(-1).searchParams.get('to'))-+new Date(calls.at(-1).searchParams.get('from')))/86400000,2600);
+    await page.click('[data-rc-range="18m"]'); await analyze();
+    assert.equal(calls.at(-1).searchParams.get('from'),shifted(shifted(new Date().toISOString().slice(0,10),'18m'),'1y'));
+    assert.equal(await page.locator('[data-rc-range=all]').count(),0,'All preset is removed');
     if (process.env.RC_PREVIEW_DIR) {
       fs.mkdirSync(process.env.RC_PREVIEW_DIR,{recursive:true});
       await page.screenshot({path:path.join(process.env.RC_PREVIEW_DIR,'rolling-standalone-desktop.png'),fullPage:true});

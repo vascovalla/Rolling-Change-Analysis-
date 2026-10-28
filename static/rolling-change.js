@@ -263,12 +263,10 @@
   }
   async function analyze() {
     const today = new Date().toISOString().slice(0, 10);
-    const from = $('from').value || (range === 'all' ? '0001-01-01' : ''), to = $('to').value || (range === 'all' ? today : '');
+    const from = $('from').value, to = $('to').value;
     if (!selected.length) { $('status').textContent = 'Add at least one ticker.'; return; }
     if (!isoDate(from) || !isoDate(to) || from > to || to > today) { $('status').textContent = 'Choose a valid date range ending today or earlier.'; return; }
-    const earliest = range === 'all'
-      ? new Date(+isoDate(today) - 2600 * 86400000).toISOString().slice(0, 10)
-      : [shifted(from, $('first').value), shifted(from, $('second').value), shifted(from, '1y')].sort()[0];
+    const earliest = [shifted(from, $('first').value), shifted(from, $('second').value), shifted(from, '1y')].sort()[0];
     if ((+isoDate(to) - +isoDate(earliest)) / 86400000 > 4000) {
       $('status').textContent = 'This range plus its lookback exceeds 4,000 calendar days.'; return;
     }
@@ -340,10 +338,7 @@
     try {
       const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null');
       if (saved) {
-        range = ['all','ytd','1m','3m','6m','18m'].includes(saved.range) ? saved.range : (isoDate(saved.from) && isoDate(saved.to) ? 'custom' : '18m');
         selected = [...new Set((Array.isArray(saved.selected) ? saved.selected : []).map(canonical).filter(Boolean))];
-        if (isoDate(saved.from)) $('from').value = saved.from;
-        if (isoDate(saved.to)) $('to').value = saved.to;
         if (Object.hasOwn(WINDOWS, saved.first)) $('first').value = saved.first;
         if (Object.hasOwn(WINDOWS, saved.second)) $('second').value = saved.second;
         if (['pct', 'abs'].includes(saved.mode)) $('mode').value = saved.mode;
@@ -355,8 +350,8 @@
     const applyRange = () => {
       const now = new Date().toISOString().slice(0, 10);
       if (range === 'custom') return;
-      $('to').value = range === 'all' ? '' : now;
-      $('from').value = range === 'all' ? '' : range === 'ytd' ? now.slice(0, 4) + '-01-01' : shifted(now, range);
+      $('to').value = now;
+      $('from').value = range === 'ytd' ? now.slice(0, 4) + '-01-01' : shifted(now, range);
     };
     applyRange();
     paintChips(); updateTitles();
@@ -365,8 +360,8 @@
     document.querySelectorAll('[data-rc-range]').forEach(b => { b.onclick = () => {
       range = b.dataset.rcRange;
       const now = new Date().toISOString().slice(0, 10);
-      $('to').value = range === 'all' ? '' : now;
-      $('from').value = range === 'all' ? '' : range === 'ytd' ? now.slice(0, 4) + '-01-01' : shifted(now, range);
+      $('to').value = now;
+      $('from').value = range === 'ytd' ? now.slice(0, 4) + '-01-01' : shifted(now, range);
       markRange(); invalidate(); save(); paintChips();
     }; });
     $('search').onpaste = e => {

@@ -31,7 +31,7 @@ The ticker dropdown stays closed when empty and searches after at least two char
 
 ## Time period and axes
 
-With no saved period, the app uses the latest **18 months**. Select **18M**, another preset, **All**, or custom dates. Explicit saved periods remain selected; clearing both custom dates restores 18 months.
+Each page load starts at the latest **18 months**, regardless of previously saved periods. Select **18M**, another preset or custom dates within the session. There is no All preset; clearing both custom dates restores 18 months.
 
 **Axes: Separate / Same** applies to the price chart and both rolling charts. Separate is the default and gives each ticker an independent Y-scale, with axis colours matching the lines. Same puts all tickers on a shared scale. The choice is saved in this browser and changing it uses loaded prices. Up to four axes are labelled; with larger selections, the first two remain labelled and every ticker still has its own scale and hover value.
 
@@ -47,7 +47,7 @@ Z-score uses the trailing 60 actual closes, including the current close, and pop
 
 Rolling windows use calendar dates with month-end clamping. For each actual close, the baseline is the last available close on or before the lookback date. Percentage change = `(price / baseline - 1) * 100`; absolute change = `price - baseline`. A missing baseline or zero percentage denominator produces a gap. Prices/absolute changes use native instrument units; no FX conversion is implied.
 
-Percentiles rank valid rolling changes inside the selected displayed period, including the latest observation. Ties use average ranks. Fewer than two valid samples show a dash. Red is the bottom decile; green the top decile. Each table shows its actual latest observation date. All shows up to 2,600 calendar days; custom ranges including warm-up are limited to 4,000 days.
+Percentiles rank valid rolling changes inside the selected displayed period, including the latest observation. Ties use average ranks. Fewer than two valid samples show a dash. Red is the bottom decile; green the top decile. Each table shows its actual latest observation date. Custom ranges including warm-up are limited to 4,000 days.
 
 ## Import saved history
 
