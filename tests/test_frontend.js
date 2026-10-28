@@ -106,7 +106,7 @@ async function ui() {
     page.on('pageerror', e => pageErrors.push(e.message));
     await page.goto(origin);
     await page.waitForFunction(() => document.getElementById('rc-to').max.length > 0);
-    assert.equal(await page.inputValue('#rc-from'),shifted(new Date().toISOString().slice(0,10),'18m'),'fresh default is 18 months');
+    assert.equal(await page.inputValue('#rc-from'),'','fresh calendars are blank');
     assert.equal(await page.inputValue('#rc-axes'),'separate','separate axes default');
     assert.equal(await page.locator('#rc-settings .rc-ranges [data-rc-range=all]').count(),1,'period buttons share the settings row');
     assert.equal(await page.locator('[data-rc-range="18m"]').count(),0,'18M is a date fallback, not a button');
@@ -312,8 +312,8 @@ async function ui() {
     assert.equal(await page.inputValue('#rc-mode'),'abs');
     assert.equal(await page.inputValue('#rc-axes'),'same','axis choice persists on reload');
     assert.equal(await page.locator('[data-rc-price-scale=raw]').getAttribute('aria-pressed'),'true','explicit scale survives reload');
-    assert.equal(await page.inputValue('#rc-from'),shifted(new Date().toISOString().slice(0,10),'18m'),'reload starts at 18M despite previously saved custom dates');
-    assert.equal(await page.inputValue('#rc-to'),new Date().toISOString().slice(0,10));
+    assert.equal(await page.inputValue('#rc-from'),'','reload calendars are blank');
+    assert.equal(await page.inputValue('#rc-to'),'','reload end calendar stays blank');
     assert.equal(await page.inputValue('#rc-first'),'1m');
     await page.evaluate(()=>{
       const key='jcap.rolling-analysis.settings.v1',settings=JSON.parse(localStorage.getItem(key));
@@ -355,9 +355,16 @@ async function ui() {
       delete settings.range; delete settings.from; delete settings.to; localStorage.setItem(key,JSON.stringify(settings));
     });
     await page.reload(); await page.waitForFunction(()=>document.getElementById('rc-to').max.length>0);
-    assert.equal(await page.inputValue('#rc-from'),shifted(new Date().toISOString().slice(0,10),'18m'),'missing saved period defaults to 18 months');
-    await page.fill('#rc-to',''); await page.fill('#rc-from','');
-    assert.equal(await page.inputValue('#rc-from'),shifted(new Date().toISOString().slice(0,10),'18m'),'clearing both dates returns to default');
+    assert.equal(await page.inputValue('#rc-from'),'','missing saved period leaves calendars blank');
+    await page.click('[data-rc-range="1m"]');
+    const beforeClearDates=calls.length;
+    await page.click('#rc-clear-dates');
+    assert.equal(await page.inputValue('#rc-to'),'','clear dates empties end date');
+    assert.equal(await page.locator('[data-rc-range].active').count(),0,'clear dates removes preset selection');
+    assert.equal(calls.length,beforeClearDates,'clear dates does not fetch');
+    await analyze();
+    assert.equal(calls.at(-1).searchParams.get('from'),shifted(shifted(new Date().toISOString().slice(0,10),'18m'),'1y'),'blank calendars use 18-month display plus lookback');
+    assert.equal(await page.inputValue('#rc-from'),'','analyzing blank dates keeps calendars blank');
     assert.deepEqual(unexpected,[]); assert.deepEqual(pageErrors,[]);
     assert.deepEqual([...served].sort(),[...allowed].sort());
     assert.ok(calls.every(url=>url.searchParams.get('predecessor')==='1'));

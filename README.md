@@ -31,7 +31,7 @@ The ticker dropdown stays closed when empty and searches after at least two char
 
 ## Time period and axes
 
-Each page load starts at the latest **18 months**, regardless of previously saved periods. The period buttons sit beside the rolling controls and Analyze/Clear tickers. Choose YTD, 1M, 3M, 6M, **All**, or custom dates. All displays up to 2,600 calendar days, plus lookback data for calculations, within the service limit. Empty dates default to 18 months; there is no 18M button.
+Each page load starts with both calendar boxes blank. Analysis uses the latest **18 months** when both are blank. The period buttons sit beside the rolling controls and Analyze/Clear tickers. Choose YTD, 1M, 3M, 6M, **All**, or custom dates. All displays up to 2,600 calendar days, plus lookback data for calculations, within the service limit. **Clear dates** empties both calendars and deselects presets without fetching. The 18-month fallback stays internal and does not fill the calendar boxes; there is no 18M button.
 
 **Axes: Separate / Same** applies to the price chart and both rolling charts. Separate is the default and gives each ticker an independent Y-scale, with axis colours matching the lines. Same puts all tickers on a shared scale. The choice is saved in this browser and changing it uses loaded prices. At most two axes are visible, one on each side, with compact unit labels. Every ticker still has its own scale and hover value; the legend identifies all lines.
 

@@ -212,7 +212,8 @@
   function draw() {
     destroy();
     $('results').classList.remove('rc-results-empty');
-    const from = $('from').value, to = $('to').value || new Date().toISOString().slice(0, 10), mode = $('mode').value;
+    const today = new Date().toISOString().slice(0, 10);
+    const from = $('from').value || shifted(today, '18m'), to = $('to').value || today, mode = $('mode').value;
     const windows = [$('first').value, $('second').value];
     const scale = priceScale();
     const separate = $('axes').value === 'separate' && selected.length > 1;
@@ -263,11 +264,9 @@
   }
   async function analyze() {
     const today = new Date().toISOString().slice(0, 10);
-    if (!$('from').value && !$('to').value) {
-      range = '18m'; $('from').value = shifted(today, '18m'); $('to').value = today;
-      document.querySelectorAll('[data-rc-range]').forEach(b => { b.classList.remove('active'); b.setAttribute('aria-pressed', 'false'); });
-    }
-    const from = $('from').value, to = $('to').value;
+    const emptyDates = !$('from').value && !$('to').value;
+    const from = emptyDates ? shifted(today, '18m') : $('from').value;
+    const to = emptyDates ? today : $('to').value;
     if (!selected.length) { $('status').textContent = 'Add at least one ticker.'; return; }
     if (!isoDate(from) || !isoDate(to) || from > to || to > today) { $('status').textContent = 'Choose a valid date range ending today or earlier.'; return; }
     const earliest = [shifted(from, $('first').value), shifted(from, $('second').value), shifted(from, '1y')].sort()[0];
@@ -354,6 +353,7 @@
     const applyRange = () => {
       const now = new Date().toISOString().slice(0, 10);
       if (range === 'custom') return;
+      if (range === '18m') { $('from').value = ''; $('to').value = ''; return; }
       $('to').value = now;
       $('from').value = range === 'all' ? new Date(+isoDate(now) - 2600 * 86400000).toISOString().slice(0, 10) : range === 'ytd' ? now.slice(0, 4) + '-01-01' : shifted(now, range);
     };
@@ -409,6 +409,10 @@
     }; });
     $('axes').onchange = () => { save(); if (Object.keys(history).length) draw(); };
     $('run').onclick = analyze;
+    $('clear-dates').onclick = () => {
+      range = '18m'; $('from').value = ''; $('to').value = '';
+      markRange(); invalidate(); save(); paintChips();
+    };
     ['from', 'to'].forEach(id => { $(id).onchange = () => {
       range = !$('from').value && !$('to').value ? '18m' : 'custom';
       applyRange(); markRange(); invalidate(); save(); paintChips();
