@@ -79,3 +79,6 @@ button:disabled { cursor:wait; opacity:.55; }
 .rc-price-header h3 { margin:0; }
 .rc-scale-controls { display:flex; flex-wrap:wrap; gap:4px; }
 #rc-price-note { margin:8px 0 14px; }
+
+#rc-axes-note { margin:6px 0; }
+#rc-axes-note:empty { display:none; }

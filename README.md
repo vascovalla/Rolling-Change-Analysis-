@@ -29,6 +29,12 @@ Saved observations and fetch coverage are durable PostgreSQL tables. A request r
 
 The ticker dropdown stays closed when empty and searches after at least two characters. Company names and symbols use the same Bloomberg instrument-search contract and yellow-key normalization as ES, through the central data agent. Results keep Bloomberg's ranking so you can select the listing and market. Lookup results and verified descriptions are cached in PostgreSQL (24 hours for matches, 5 minutes for empty results); stored results remain available if the agent is unavailable. Enter or paste full Bloomberg tickers directly when needed. Browser selections/settings are saved locally on that browser; they are not portfolio positions and do not require Risk data.
 
+## Time period and axes
+
+With no saved period, the app uses the latest **18 months**. Select **18M**, another preset, **All**, or custom dates. Explicit saved periods remain selected; clearing both custom dates restores 18 months.
+
+**Axes: Separate / Same** applies to the price chart and both rolling charts. Separate is the default and gives each ticker an independent Y-scale, with axis colours matching the lines. Same puts all tickers on a shared scale. The choice is saved in this browser and changing it uses loaded prices. Up to four axes are labelled; with larger selections, the first two remain labelled and every ticker still has its own scale and hover value.
+
 ## Price overlay scale
 
 Use the controls beside the Price chart: **Price**, **% Change**, **Z-score**. One selected instrument defaults to native price; multiple instruments default to % Change. An explicit choice is saved in this browser.

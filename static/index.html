@@ -28,7 +28,8 @@
         <button type="button" class="rc-button" data-rc-range="1m">1M</button>
         <button type="button" class="rc-button" data-rc-range="3m">3M</button>
         <button type="button" class="rc-button" data-rc-range="6m">6M</button>
-        <button type="button" class="rc-button active" data-rc-range="all" title="All available history within the data service limit">All</button>
+        <button type="button" class="rc-button active" data-rc-range="18m">18M</button>
+        <button type="button" class="rc-button" data-rc-range="all" title="All available history within the data service limit">All</button>
       </div>
     </div>
     <div id="rc-tickers" aria-label="Selected tickers"></div>
@@ -36,9 +37,11 @@
       <label>ROLLING PERIOD 1<select id="rc-first"><option value="1w">1 week</option><option value="1m" selected>1 month</option><option value="2m">2 months</option><option value="3m">3 months</option><option value="6m">6 months</option><option value="1y">1 year</option><option value="2y">2 years</option></select></label>
       <label>ROLLING PERIOD 2<select id="rc-second"><option value="1w">1 week</option><option value="1m">1 month</option><option value="2m">2 months</option><option value="3m" selected>3 months</option><option value="6m">6 months</option><option value="1y">1 year</option><option value="2y">2 years</option></select></label>
       <label>CHANGE TYPE<select id="rc-mode"><option value="pct">% change</option><option value="abs">Absolute change</option></select></label>
+      <label>AXES<select id="rc-axes"><option value="separate" selected>Separate</option><option value="same">Same</option></select></label>
       <div class="rc-actions"><button id="rc-run" type="button" class="rc-button active">Analyze</button><button id="rc-cancel" type="button" class="rc-button" hidden>Cancel update</button><button id="rc-clear" type="button" class="rc-button">Clear tickers</button></div>
     </div>
     <details id="rc-help" class="rc-hint" hidden><summary>How to use rolling change analysis</summary><p>Add any number of tickers. Search known company names or enter a Bloomberg ticker such as AAPL US Equity, 700 HK Equity or SPX Index. Prices and absolute changes are in each instrument’s native units.</p></details>
+    <p id="rc-axes-note" class="rc-hint"></p>
     <div id="rc-status" role="status" aria-live="polite">Add tickers to begin.</div>
     <div id="rc-results" class="rc-results-empty">
     <div class="rc-chart-card"><div class="rc-price-header"><h3>Price</h3><div class="rc-scale-controls" role="group" aria-label="Price scale"><button type="button" class="rc-button active" data-rc-price-scale="raw" aria-pressed="true">Price</button><button type="button" class="rc-button" data-rc-price-scale="pct" aria-pressed="false">% Change</button><button type="button" class="rc-button" data-rc-price-scale="zscore" aria-pressed="false">Z-score</button></div></div><p id="rc-price-note" class="rc-hint" aria-live="polite"></p><p class="rc-chart-placeholder">Add tickers and select Analyze to view closing prices.</p><div class="rc-chart-body"><canvas id="rc-chart-price" role="img" aria-label="Closing prices for selected tickers"></canvas></div></div>

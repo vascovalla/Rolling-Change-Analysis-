@@ -92,7 +92,7 @@ async function ui() {
       const data = {};
       for (const ticker of url.searchParams.get('tickers').split(',')) {
         if (ticker.startsWith('MISSING')) continue;
-        const full = snapshot.boundary ? { dates:boundaryRows.map(r=>r.date), last:boundaryRows.map(r=>r.value) } : fixture;
+        const full = snapshot.boundary ? { dates:boundaryRows.map(r=>r.date), last:boundaryRows.map(r=>r.value) } : {dates:fixture.dates,last:fixture.last.map(v=>v*(ticker==='SPX Index'?10:ticker==='700 HK Equity'?0.01:1))};
         const from = url.searchParams.get('from'), to = url.searchParams.get('to');
         const rows = full.dates.map((date,i)=>({date,value:full.last[i]}));
         const visible = rows.filter(r=>r.date>=from && r.date<=to);
@@ -106,11 +106,13 @@ async function ui() {
     page.on('pageerror', e => pageErrors.push(e.message));
     await page.goto(origin);
     await page.waitForFunction(() => document.getElementById('rc-to').max.length > 0);
+    assert.equal(await page.inputValue('#rc-from'),shifted(new Date().toISOString().slice(0,10),'18m'),'fresh default is 18 months');
+    assert.equal(await page.inputValue('#rc-axes'),'separate','separate axes default');
     const ready = () => page.waitForFunction(() => !document.getElementById('rc-run').disabled);
     const analyze = async () => { await page.click('#rc-run'); await ready(); };
     const charts = () => page.evaluate(() => ['price','first','second'].map(id => {
       const c = Chart.getChart(document.getElementById('rc-chart-'+id));
-      return c ? {count:c.data.datasets.length,values:c.data.datasets[0].data,title:c.options.scales.y.title.text} : null;
+      return c ? {count:c.data.datasets.length,values:c.data.datasets[0].data,title:Array.isArray(c.options.scales.y.title.text)?c.options.scales.y.title.text.at(-1):c.options.scales.y.title.text} : null;
     }));
     const paste = value => page.locator('#rc-search').evaluate((el,value) => {
       const data = new DataTransfer(); data.setData('text/plain', value);
@@ -225,6 +227,19 @@ async function ui() {
     assert.equal(info[0].values.find(v=>v!==null),136.7);
     assert.deepEqual(info[1].values,rollingBefore,'price scales do not modify rolling changes');
     assert.equal(calls.length,scaleFetches,'scaling uses loaded prices without fetching');
+    const axisFetches=calls.length;
+    const axisInfo=()=>page.evaluate(()=>['price','first','second'].map(id=>{
+      const c=Chart.getChart(document.getElementById('rc-chart-'+id));
+      return {ids:c.data.datasets.map(d=>d.yAxisID),ranges:c.data.datasets.map(d=>({min:c.scales[d.yAxisID].min,max:c.scales[d.yAxisID].max})),width:c.chartArea.width};
+    }));
+    let axes=await axisInfo();
+    assert.ok(axes.every(c=>new Set(c.ids).size===3),'each ticker gets a separate axis on all charts');
+    assert.ok(axes[0].ranges[1].max<axes[0].ranges[0].min,'small-price ticker has its own scale');
+    assert.ok(axes[0].ranges[2].min>axes[0].ranges[0].max,'large-price ticker has its own scale');
+    await page.selectOption('#rc-axes','same'); axes=await axisInfo();
+    assert.ok(axes.every(c=>new Set(c.ids).size===1),'same axis combines ticker scales');
+    assert.equal(calls.length,axisFetches,'axis choice requires no extra fetch');
+
 
     assert.ok(info[1].values.some(v=>v!==null));
     assert.equal(await page.locator('.rc-summary-table').count(),3);
@@ -291,6 +306,7 @@ async function ui() {
     assert.equal(await page.locator('.rc-chip').count(),1);
     assert.match(await page.locator('.rc-chip').textContent(),/AAPL/);
     assert.equal(await page.inputValue('#rc-mode'),'abs');
+    assert.equal(await page.inputValue('#rc-axes'),'same','axis choice persists on reload');
     assert.equal(await page.locator('[data-rc-price-scale=raw]').getAttribute('aria-pressed'),'true','explicit scale survives reload');
     assert.equal(await page.inputValue('#rc-from'),'2026-01-05');
     assert.equal(await page.inputValue('#rc-to'),'2026-01-06');
@@ -319,13 +335,24 @@ async function ui() {
     await page.click('#rc-clear');
     await paste(Array.from({length:101},(_,i)=>`BULK${i} US Equity`).join('\n'));
     assert.equal(await page.locator('.rc-chip').count(),101);
+    await page.selectOption('#rc-axes','separate');
     const beforeBulk = calls.length; await analyze();
     assert.equal(calls.length-beforeBulk,2);
     assert.deepEqual(calls.slice(beforeBulk).map(u=>u.searchParams.get('tickers').split(',').length),[100,1]);
     assert.equal((await charts())[0].count,101);
+    axes=await axisInfo();
+    assert.ok(axes.every(c=>new Set(c.ids).size===101 && c.width>100),'many tickers keep separate scales without collapsing the plot');
     assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('jcap.rolling-analysis.settings.v1')).selected.length),101);
     assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('rollingChange')).selected[0]),'OTHER US Equity');
     assert.equal(await page.evaluate(()=>['HISTORY','jcapStore','_posTickerMatches'].some(key=>key in window)),false);
+    await page.evaluate(()=>{
+      const key='jcap.rolling-analysis.settings.v1',settings=JSON.parse(localStorage.getItem(key));
+      delete settings.range; delete settings.from; delete settings.to; localStorage.setItem(key,JSON.stringify(settings));
+    });
+    await page.reload(); await page.waitForFunction(()=>document.getElementById('rc-to').max.length>0);
+    assert.equal(await page.inputValue('#rc-from'),shifted(new Date().toISOString().slice(0,10),'18m'),'missing saved period defaults to 18 months');
+    await page.fill('#rc-to',''); await page.fill('#rc-from','');
+    assert.equal(await page.inputValue('#rc-from'),shifted(new Date().toISOString().slice(0,10),'18m'),'clearing both dates returns to default');
     assert.deepEqual(unexpected,[]); assert.deepEqual(pageErrors,[]);
     assert.deepEqual([...served].sort(),[...allowed].sort());
     assert.ok(calls.every(url=>url.searchParams.get('predecessor')==='1'));

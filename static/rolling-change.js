@@ -2,6 +2,7 @@
 (function (root) {
   'use strict';
   const WINDOWS = { '1w': [0, 7], '1m': [1, 0], '2m': [2, 0], '3m': [3, 0], '6m': [6, 0], '1y': [12, 0], '2y': [24, 0] };
+  const DATE_WINDOWS = { ...WINDOWS, '18m': [18, 0] };
   function canonical(text) {
     const s = String(text || '').trim().replace(/\s+/g, ' ');
     if (!/^[a-z0-9][a-z0-9 .\/&-]{0,55} (equity|index|comdty|curncy|corp|govt|pfd|m-mkt|mtge|muni)$/i.test(s)) return null;
@@ -15,7 +16,7 @@
     return Number.isFinite(+date) && date.toISOString().slice(0, 10) === value ? date : null;
   }
   function shifted(iso, window) {
-    const d = isoDate(iso), [months, days] = WINDOWS[window];
+    const d = isoDate(iso), [months, days] = DATE_WINDOWS[window];
     if (months) {
       const day = d.getUTCDate();
       d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() - months);
@@ -96,7 +97,7 @@
   if (typeof module !== 'undefined' && module.exports) module.exports = { canonical, shifted, normalize, rolling, percentile, summary, priceOverlay };
   if (!root.document) return;
   const $ = id => document.getElementById('rc-' + id);
-  let selected = [], history = {}, charts = [], initialized = false, matches = [], active = -1, generation = 0, controller, range = 'all';
+  let selected = [], history = {}, charts = [], initialized = false, matches = [], active = -1, generation = 0, controller, range = '18m';
   const colors = ['#4e79a7', '#f28e2b', '#59a14f', '#e15759', '#b07aa1', '#76b7b2', '#edc949', '#af7aa1'];
   const text = (tag, content, cls) => { const e = document.createElement(tag); e.textContent = content; if (cls) e.className = cls; return e; };
   const SETTINGS_KEY = 'jcap.rolling-analysis.settings.v1';
@@ -110,7 +111,7 @@
   }
   let knownCatalog = new Map(), searchGeneration = 0, searchController, searchTimer;
   function save() {
-    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ selected, range, from: $('from').value, to: $('to').value, first: $('first').value, second: $('second').value, mode: $('mode').value, priceScale: priceScaleChoice })); } catch (_) {}
+    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ selected, range, from: $('from').value, to: $('to').value, first: $('first').value, second: $('second').value, mode: $('mode').value, axes: $('axes').value, priceScale: priceScaleChoice })); } catch (_) {}
   }
   function invalidate() {
     generation++; if (controller) controller.abort();
@@ -214,6 +215,7 @@
     const from = $('from').value, to = $('to').value || new Date().toISOString().slice(0, 10), mode = $('mode').value;
     const windows = [$('first').value, $('second').value];
     const scale = priceScale();
+    const separate = $('axes').value === 'separate' && selected.length > 1;
     const overlay = priceOverlay(Object.fromEntries(selected.map(t => [t, history[t] || []])), scale, from, to);
     syncPriceScale();
     $('price-note').textContent = overlay.warning || (scale === 'raw' ? 'Prices in native units.' : scale === 'zscore' ? 'Z-score: trailing 60 closes. Gaps mean insufficient history or zero standard deviation.' : overlay.anchorDate + ' = 0% for all compared instruments.');
@@ -221,16 +223,30 @@
     const labels = [...new Set(Object.values(history).flatMap(rows => rows.filter(r => r.date >= from && r.date <= to).map(r => r.date)))].sort();
     const muted = getComputedStyle(document.documentElement).getPropertyValue('--muted').trim();
     const grid = getComputedStyle(document.documentElement).getPropertyValue('--border').trim();
+    $('axes-note').textContent = separate && selected.length > 4 ? 'Each ticker has its own scale. The first two axes are labelled; hover for every ticker’s value.' : '';
     ['price', 'first', 'second'].forEach((id, panel) => {
       const datasets = selected.map((ticker, i) => {
         const rows = panel ? (history[ticker] || []) : overlay.series[ticker];
         const values = panel ? rolling(rows, windows[panel - 1], mode) : rows.map(r => r.value);
         const map = new Map(rows.map((r, j) => [r.date, values[j]]));
         const raw = new Map(rows.map(r => [r.date, panel ? r.value : r.raw]));
-        return { label: ticker, _raw: labels.map(d => raw.has(d) ? raw.get(d) : null), data: labels.map(d => map.has(d) ? map.get(d) : null), borderColor: colors[i % colors.length], borderDash: i < colors.length ? [] : [6, 3 + Math.floor(i / colors.length)], borderWidth: 1.7, pointRadius: 0, pointHitRadius: 7, spanGaps: false };
+        return { label: ticker, yAxisID: separate && i ? 'y' + i : 'y', _raw: labels.map(d => raw.has(d) ? raw.get(d) : null), data: labels.map(d => map.has(d) ? map.get(d) : null), borderColor: colors[i % colors.length], borderDash: i < colors.length ? [] : [6, 3 + Math.floor(i / colors.length)], borderWidth: 1.7, pointRadius: 0, pointHitRadius: 7, spanGaps: false };
       });
       const suffix = panel ? (mode === 'pct' ? '%' : '') : (scale === 'pct' ? '%' : scale === 'zscore' ? ' SD' : '');
       const priceAxis = {raw:'Price (native units)',pct:'Change from start (%)',zscore:'Z-score (SD)'}[scale];
+      const unit = panel ? (suffix ? 'Change (%)' : 'Change (price units)') : priceAxis;
+      const yAxes = {};
+      const axisCount = separate ? selected.length : 1;
+      for (let i = 0; i < axisCount; i++) {
+        const key = i ? 'y' + i : 'y';
+        const color = separate ? colors[i % colors.length] : muted;
+        yAxes[key] = { type: 'linear', position: i % 2 ? 'right' : 'left',
+          display: !separate || i < (selected.length <= 4 ? selected.length : 2),
+          title: { display: true, text: separate ? [selected[i], unit] : unit, color },
+          ticks: { color, callback: v => Number(v).toLocaleString() + suffix },
+          grid: { color: grid, drawOnChartArea: i === 0 } };
+      }
+
       charts.push(new Chart($('chart-' + id), { type: 'line', data: { labels, datasets }, options: {
         responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: 'index', intersect: false },
         plugins: { legend: { labels: { color: muted, boxWidth: 15 } }, tooltip: { callbacks: {
@@ -240,7 +256,7 @@
             return !panel && scale !== 'raw' && raw !== null ? plotted + ' · Price: ' + raw.toLocaleString(undefined, { maximumFractionDigits: 4 }) : plotted;
           }
         } } },
-        scales: { x: { ticks: { color: muted, maxTicksLimit: 9 }, grid: { display: false } }, y: { title: { display: true, text: panel ? (suffix ? 'Change (%)' : 'Change (price units)') : priceAxis, color: muted }, ticks: { color: muted, callback: v => Number(v).toLocaleString() + suffix }, grid: { color: grid } } }
+        scales: { x: { ticks: { color: muted, maxTicksLimit: 9 }, grid: { display: false } }, ...yAxes }
       } }));
     });
     drawSummary(from, to, mode);
@@ -324,13 +340,14 @@
     try {
       const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null');
       if (saved) {
-        range = ['all','ytd','1m','3m','6m'].includes(saved.range) ? saved.range : 'custom';
+        range = ['all','ytd','1m','3m','6m','18m'].includes(saved.range) ? saved.range : (isoDate(saved.from) && isoDate(saved.to) ? 'custom' : '18m');
         selected = [...new Set((Array.isArray(saved.selected) ? saved.selected : []).map(canonical).filter(Boolean))];
         if (isoDate(saved.from)) $('from').value = saved.from;
         if (isoDate(saved.to)) $('to').value = saved.to;
         if (Object.hasOwn(WINDOWS, saved.first)) $('first').value = saved.first;
         if (Object.hasOwn(WINDOWS, saved.second)) $('second').value = saved.second;
         if (['pct', 'abs'].includes(saved.mode)) $('mode').value = saved.mode;
+        if (['same','separate'].includes(saved.axes)) $('axes').value = saved.axes;
         if (['raw','pct','zscore'].includes(saved.priceScale)) priceScaleChoice = saved.priceScale;
         else if (saved.priceScale === 'rebase') priceScaleChoice = 'pct';
       }
@@ -391,8 +408,12 @@
       priceScaleChoice = b.dataset.rcPriceScale; syncPriceScale(); save();
       if (Object.keys(history).length) draw();
     }; });
+    $('axes').onchange = () => { save(); if (Object.keys(history).length) draw(); };
     $('run').onclick = analyze;
-    ['from', 'to'].forEach(id => { $(id).onchange = () => { range = 'custom'; markRange(); invalidate(); save(); paintChips(); }; });
+    ['from', 'to'].forEach(id => { $(id).onchange = () => {
+      range = !$('from').value && !$('to').value ? '18m' : 'custom';
+      applyRange(); markRange(); invalidate(); save(); paintChips();
+    }; });
     ['first', 'second', 'mode'].forEach(id => { $(id).onchange = () => {
       // A changed horizon can require older prices: reload before showing results.
       if (id === 'mode' && Object.keys(history).length && !$('run').disabled) { draw(); save(); }

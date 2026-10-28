@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { priceOverlay } = require('../static/rolling-change.js');
+const { priceOverlay, shifted } = require('../static/rolling-change.js');
 const prices = {BIG:[{date:'2026-01-02',value:1000},{date:'2026-01-05',value:1100}],SMALL:[{date:'2026-01-02',value:10},{date:'2026-01-05',value:11}]};
 const result = priceOverlay(prices,'pct','2026-01-02','2026-01-05');
 assert.equal(result.anchorDate,'2026-01-02');
@@ -41,3 +41,6 @@ console.log('Price scaling date, missing-data, Z-score and no-lookahead regressi
 
 const loss=priceOverlay({A:[{date:"2026-01-02",value:10},{date:"2026-01-05",value:9}]},"pct","2026-01-02","2026-01-05");
 assert.ok(Math.abs(loss.series.A[1].value+10)<1e-10,"negative returns remain negative percentages");
+
+assert.equal(shifted('2026-10-28','18m'),'2025-04-28');
+assert.equal(shifted('2026-08-31','18m'),'2025-02-28');
