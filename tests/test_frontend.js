@@ -108,6 +108,8 @@ async function ui() {
     await page.waitForFunction(() => document.getElementById('rc-to').max.length > 0);
     assert.equal(await page.inputValue('#rc-from'),shifted(new Date().toISOString().slice(0,10),'18m'),'fresh default is 18 months');
     assert.equal(await page.inputValue('#rc-axes'),'separate','separate axes default');
+    assert.equal(await page.locator('#rc-settings .rc-ranges [data-rc-range=all]').count(),1,'period buttons share the settings row');
+    assert.equal(await page.locator('[data-rc-range="18m"]').count(),0,'18M is a date fallback, not a button');
     const ready = () => page.waitForFunction(() => !document.getElementById('rc-run').disabled);
     const analyze = async () => { await page.click('#rc-run'); await ready(); };
     const charts = () => page.evaluate(() => ['price','first','second'].map(id => {
@@ -160,8 +162,8 @@ async function ui() {
     assert.equal(await page.locator('#rc-chart-first').isVisible(),false);
     await page.click('[data-rc-range="1m"]');
     assert.equal(await page.inputValue('#rc-from'),shifted(new Date().toISOString().slice(0,10),'1m'));
-    await page.click('[data-rc-range="18m"]');
-    assert.equal(await page.inputValue('#rc-from'),shifted(new Date().toISOString().slice(0,10),'18m'));
+    await page.click('[data-rc-range="all"]');
+    assert.equal(await page.inputValue('#rc-from'),new Date(Date.parse(new Date().toISOString().slice(0,10))-2600*86400000).toISOString().slice(0,10));
 
     // Debounced server name search and remembered-catalog fallback.
     const beforeSearch = searches.length;
@@ -321,9 +323,9 @@ async function ui() {
     assert.equal(await page.locator('[data-rc-price-scale=pct]').getAttribute('aria-pressed'),'true','old rebasing preferences migrate to returns');
     assert.equal(await page.locator('[data-rc-price-scale=rebase]').count(),0);
     await page.click('[data-rc-price-scale=raw]');
-    await page.click('[data-rc-range="18m"]'); await analyze();
-    assert.equal(calls.at(-1).searchParams.get('from'),shifted(shifted(new Date().toISOString().slice(0,10),'18m'),'1y'));
-    assert.equal(await page.locator('[data-rc-range=all]').count(),0,'All preset is removed');
+    await page.click('[data-rc-range="all"]'); await analyze();
+    assert.equal(calls.at(-1).searchParams.get('from'),shifted(new Date(Date.parse(new Date().toISOString().slice(0,10))-2600*86400000).toISOString().slice(0,10),'1y'));
+    assert.equal(await page.locator('[data-rc-range=all]').count(),1,'All preset is available');
     if (process.env.RC_PREVIEW_DIR) {
       fs.mkdirSync(process.env.RC_PREVIEW_DIR,{recursive:true});
       await page.screenshot({path:path.join(process.env.RC_PREVIEW_DIR,'rolling-standalone-desktop.png'),fullPage:true});

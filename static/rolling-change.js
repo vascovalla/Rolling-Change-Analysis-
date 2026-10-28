@@ -263,6 +263,10 @@
   }
   async function analyze() {
     const today = new Date().toISOString().slice(0, 10);
+    if (!$('from').value && !$('to').value) {
+      range = '18m'; $('from').value = shifted(today, '18m'); $('to').value = today;
+      document.querySelectorAll('[data-rc-range]').forEach(b => { b.classList.remove('active'); b.setAttribute('aria-pressed', 'false'); });
+    }
     const from = $('from').value, to = $('to').value;
     if (!selected.length) { $('status').textContent = 'Add at least one ticker.'; return; }
     if (!isoDate(from) || !isoDate(to) || from > to || to > today) { $('status').textContent = 'Choose a valid date range ending today or earlier.'; return; }
@@ -351,7 +355,7 @@
       const now = new Date().toISOString().slice(0, 10);
       if (range === 'custom') return;
       $('to').value = now;
-      $('from').value = range === 'ytd' ? now.slice(0, 4) + '-01-01' : shifted(now, range);
+      $('from').value = range === 'all' ? new Date(+isoDate(now) - 2600 * 86400000).toISOString().slice(0, 10) : range === 'ytd' ? now.slice(0, 4) + '-01-01' : shifted(now, range);
     };
     applyRange();
     paintChips(); updateTitles();
@@ -361,7 +365,7 @@
       range = b.dataset.rcRange;
       const now = new Date().toISOString().slice(0, 10);
       $('to').value = now;
-      $('from').value = range === 'ytd' ? now.slice(0, 4) + '-01-01' : shifted(now, range);
+      $('from').value = range === 'all' ? new Date(+isoDate(now) - 2600 * 86400000).toISOString().slice(0, 10) : range === 'ytd' ? now.slice(0, 4) + '-01-01' : shifted(now, range);
       markRange(); invalidate(); save(); paintChips();
     }; });
     $('search').onpaste = e => {
