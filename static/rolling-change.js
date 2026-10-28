@@ -224,14 +224,18 @@
     const labels = [...new Set(Object.values(history).flatMap(rows => rows.filter(r => r.date >= from && r.date <= to).map(r => r.date)))].sort();
     const muted = getComputedStyle(document.documentElement).getPropertyValue('--muted').trim();
     const grid = getComputedStyle(document.documentElement).getPropertyValue('--border').trim();
-    $('axes-note').textContent = separate && selected.length > 4 ? 'Each ticker has its own scale. The first two axes are labelled; hover for every tickerâ€™s value.' : '';
+    $('axes-note').textContent = separate ? 'Independent scales: match L1, R1, L2... in the legend to the labelled axes.' : '';
+    const axisTag = i => (i % 2 ? 'R' : 'L') + (Math.floor(i / 2) + 1);
     ['price', 'first', 'second'].forEach((id, panel) => {
+      const plot = $('chart-' + id).parentElement;
+      plot.style.minWidth = separate ? (480 + selected.length * 85) + 'px' : '0';
+      plot.parentElement.scrollLeft = 0;
       const datasets = selected.map((ticker, i) => {
         const rows = panel ? (history[ticker] || []) : overlay.series[ticker];
         const values = panel ? rolling(rows, windows[panel - 1], mode) : rows.map(r => r.value);
         const map = new Map(rows.map((r, j) => [r.date, values[j]]));
         const raw = new Map(rows.map(r => [r.date, panel ? r.value : r.raw]));
-        return { label: ticker, yAxisID: separate && i ? 'y' + i : 'y', _raw: labels.map(d => raw.has(d) ? raw.get(d) : null), data: labels.map(d => map.has(d) ? map.get(d) : null), borderColor: colors[i % colors.length], borderDash: i < colors.length ? [] : [6, 3 + Math.floor(i / colors.length)], borderWidth: 1.7, pointRadius: 0, pointHitRadius: 7, spanGaps: false };
+        return { label: separate ? ticker + ' · ' + axisTag(i) : ticker, yAxisID: separate && i ? 'y' + i : 'y', _raw: labels.map(d => raw.has(d) ? raw.get(d) : null), data: labels.map(d => map.has(d) ? map.get(d) : null), borderColor: colors[i % colors.length], borderDash: i < colors.length ? [] : [6, 3 + Math.floor(i / colors.length)], borderWidth: 1.7, pointRadius: 0, pointHitRadius: 7, spanGaps: false };
       });
       const suffix = panel ? (mode === 'pct' ? '%' : '') : (scale === 'pct' ? '%' : scale === 'zscore' ? ' SD' : '');
       const priceAxis = {raw:'Price (native units)',pct:'Change from start (%)',zscore:'Z-score (SD)'}[scale];
@@ -242,8 +246,8 @@
         const key = i ? 'y' + i : 'y';
         const color = separate ? colors[i % colors.length] : muted;
         yAxes[key] = { type: 'linear', position: i % 2 ? 'right' : 'left',
-          display: !separate || i < 2,
-          title: { display: true, text: unit, color, font: { size: 10 }, padding: 4 },
+          display: true,
+          title: { display: true, text: separate ? [axisTag(i), unit] : unit, color, font: { size: 10 }, padding: 4 },
           ticks: { color, maxTicksLimit: 6, padding: 6, font: { size: 11 }, callback: v => Number(v).toLocaleString(undefined, { maximumFractionDigits: 2, notation: Math.abs(v) >= 10000 ? 'compact' : 'standard' }) + suffix },
           grid: { color: grid, drawOnChartArea: i === 0 } };
       }

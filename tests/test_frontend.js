@@ -236,12 +236,13 @@ async function ui() {
     }));
     let axes=await axisInfo();
     assert.ok(axes.every(c=>new Set(c.ids).size===3),'each ticker gets a separate axis on all charts');
-    assert.ok(axes.every(c=>c.visibleAxes===2),'at most one visible scale per side');
-    assert.ok(axes.every(c=>c.axisTitles.every(t=>typeof t==='string' && !/Equity|Index/.test(t))),'compact unit titles omit vertical ticker names');
+    assert.ok(axes.every(c=>c.visibleAxes===3),'every independent ticker scale is visible');
+    assert.ok(axes.every(c=>c.axisTitles.every(t=>Array.isArray(t) && /^[LR]\d+$/.test(t[0]) && !/Equity|Index/.test(t.join(' ')))),'compact unit titles omit vertical ticker names');
+    assert.deepEqual(await page.evaluate(()=>Chart.getChart(document.getElementById('rc-chart-price')).data.datasets.map(d=>d.label.split(' · ').at(-1))),['L1','R1','L2'],'legend identifies each visible axis');
     assert.ok(axes[0].ranges[1].max<axes[0].ranges[0].min,'small-price ticker has its own scale');
     assert.ok(axes[0].ranges[2].min>axes[0].ranges[0].max,'large-price ticker has its own scale');
     await page.selectOption('#rc-axes','same'); axes=await axisInfo();
-    assert.ok(axes.every(c=>new Set(c.ids).size===1),'same axis combines ticker scales');
+    assert.ok(axes.every(c=>new Set(c.ids).size===1 && c.visibleAxes===1),'same axis combines ticker scales');
     assert.equal(calls.length,axisFetches,'axis choice requires no extra fetch');
 
 
@@ -346,7 +347,7 @@ async function ui() {
     assert.deepEqual(calls.slice(beforeBulk).map(u=>u.searchParams.get('tickers').split(',').length),[100,1]);
     assert.equal((await charts())[0].count,101);
     axes=await axisInfo();
-    assert.ok(axes.every(c=>new Set(c.ids).size===101 && c.width>100),'many tickers keep separate scales without collapsing the plot');
+    assert.ok(axes.every(c=>new Set(c.ids).size===101 && c.visibleAxes===101 && c.width>100),'many tickers keep separate scales without collapsing the plot');
     assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('jcap.rolling-analysis.settings.v1')).selected.length),101);
     assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('rollingChange')).selected[0]),'OTHER US Equity');
     assert.equal(await page.evaluate(()=>['HISTORY','jcapStore','_posTickerMatches'].some(key=>key in window)),false);
