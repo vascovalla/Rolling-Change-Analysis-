@@ -86,3 +86,5 @@ button:disabled { cursor:wait; opacity:.55; }
 /* Keep all independent axes readable without shrinking the plot or widening the page. */
 .rc-chart-body { overflow-x:auto; overflow-y:hidden; }
 .rc-chart-plot { position:relative; width:100%; height:100%; }
+
+#rc-price-note:empty { display:none; }

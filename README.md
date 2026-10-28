@@ -33,7 +33,7 @@ The ticker dropdown stays closed when empty and searches after at least two char
 
 Each page load starts with both calendar boxes blank. Analysis uses the latest **18 months** when both are blank. The period buttons sit beside the rolling controls and Analyze/Clear tickers. Choose YTD, 1M, 3M, 6M, **All**, or custom dates. All displays up to 2,600 calendar days, plus lookback data for calculations, within the service limit. **Clear dates** empties both calendars and deselects presets without fetching. The 18-month fallback stays internal and does not fill the calendar boxes; there is no 18M button.
 
-**Axes: Separate / Same** applies to the price chart and both rolling charts. Separate is the default and gives each ticker an independent Y-scale, with axis colours matching the lines. Same puts all tickers on a shared scale. The choice is saved in this browser and changing it uses loaded prices. Every independent axis is visible, alternately left/right, with a compact L1/R1/L2 identifier matching its legend entry and line colour. Wider selections scroll within the chart so axes do not squeeze the plot or widen the page. Same returns to one shared axis.
+**Axes: Separate / Same** applies to the price chart and both rolling charts. Separate is the default and gives each ticker an independent Y-scale, with axis colours matching the lines. Same puts all tickers on a shared scale. The choice is saved in this browser and changing it uses loaded prices. Every independent axis is visible, alternately left/right, with its ticker name and metric matching the line colour. Clicking a legend ticker hides or restores that line and its independent axis. Wider selections scroll within the chart so axes do not squeeze the plot or widen the page. Same returns to one shared axis.
 
 ## Price overlay scale
 
@@ -41,7 +41,7 @@ Use the controls beside the Price chart: **Price**, **% Change**, **Z-score**. O
 
 % Change uses the earliest shared actual closing date with positive baseline prices inside the displayed range. Both a $1,000-to-$1,100 move and a $10-to-$11 move become 0%-to-10%. Points before the shared start stay gaps. Instruments without a positive starting price remain gaps; if the available instruments have no common start, the chart explains why normalization is unavailable.
 
-Z-score uses the trailing 60 actual closes, including the current close, and population standard deviation: `(price - mean) / SD`. It never uses future prices. Fewer than 60 observations or zero SD produce gaps. The price tooltip keeps the native price alongside its scaled value. Scale changes use loaded prices, with no extra provider request. Rolling-change charts and summary calculations remain independent; their default mode is percentage change.
+Z-score uses the trailing 60 actual closes, including the current close, and population standard deviation: `(price - mean) / SD`. It never uses future prices. Fewer than 60 observations or zero SD produce gaps. Chart labels omit explanatory notes and axis IDs. Tooltips show only the ticker and plotted value. Scale changes use loaded prices, with no extra provider request. Rolling-change charts and summary calculations remain independent; their default mode is percentage change.
 
 ## Calculations
 

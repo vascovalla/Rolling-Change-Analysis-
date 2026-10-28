@@ -204,7 +204,7 @@ async function ui() {
     assert.equal(calls[0].searchParams.get('range'),'1');
     assert.equal(calls[0].searchParams.get('to'),'2026-10-26');
     let info = await charts(); assert.ok(info.every(c=>c.count===3));
-    assert.equal(info[0].title,'Change from start (%)','multiple tickers default to return overlay');
+    assert.equal(info[0].title,'% Change','multiple tickers default to return overlay');
     assert.equal(await page.locator('[data-rc-price-scale=rebase]').count(),0,'no rebasing control');
     assert.ok(info[0].values.filter(v=>v!==null)[0]===0);
     const priceTooltip = await page.evaluate(()=>{
@@ -212,20 +212,20 @@ async function ui() {
       const i=ds.data.findIndex(v=>v!==null);
       return c.options.plugins.tooltip.callbacks.label({dataset:ds,dataIndex:i,parsed:{y:ds.data[i]}});
     });
-    assert.match(priceTooltip,/Price: 136\.7/,'scaled price tooltip retains the native price');
+    assert.match(priceTooltip,/: 0%$/,'tooltip shows ticker and plotted value only');
     const scaleFetches=calls.length, rollingBefore=info[1].values;
     await page.click('[data-rc-price-scale=pct]'); info=await charts();
-    assert.equal(info[0].title,'Change from start (%)');
+    assert.equal(info[0].title,'% Change');
     assert.equal(info[0].values.find(v=>v!==null),0);
     assert.equal(await page.evaluate(()=>Chart.getChart(document.getElementById('rc-chart-price')).options.scales.y.ticks.callback(10)),'10%');
     assert.match(await page.locator('.rc-summary-table thead').first().textContent(),/PCTL/);
 
     await page.click('[data-rc-price-scale=zscore]'); info=await charts();
-    assert.equal(info[0].title,'Z-score (SD)');
+    assert.equal(info[0].title,'Z-score');
     assert.ok(info[0].values.some(v=>Number.isFinite(v)));
-    assert.match(await page.textContent('#rc-price-note'),/60 closes/);
+    assert.equal(await page.textContent('#rc-price-note'),'','no explanatory chart note');
     await page.click('[data-rc-price-scale=raw]'); info=await charts();
-    assert.equal(info[0].title,'Price (native units)');
+    assert.equal(info[0].title,'Price');
     assert.equal(info[0].values.find(v=>v!==null),136.7);
     assert.deepEqual(info[1].values,rollingBefore,'price scales do not modify rolling changes');
     assert.equal(calls.length,scaleFetches,'scaling uses loaded prices without fetching');
@@ -237,8 +237,14 @@ async function ui() {
     let axes=await axisInfo();
     assert.ok(axes.every(c=>new Set(c.ids).size===3),'each ticker gets a separate axis on all charts');
     assert.ok(axes.every(c=>c.visibleAxes===3),'every independent ticker scale is visible');
-    assert.ok(axes.every(c=>c.axisTitles.every(t=>Array.isArray(t) && /^[LR]\d+$/.test(t[0]) && !/Equity|Index/.test(t.join(' ')))),'compact unit titles omit vertical ticker names');
-    assert.deepEqual(await page.evaluate(()=>Chart.getChart(document.getElementById('rc-chart-price')).data.datasets.map(d=>d.label.split(' · ').at(-1))),['L1','R1','L2'],'legend identifies each visible axis');
+    assert.ok(axes.every(c=>c.axisTitles.every(t=>Array.isArray(t) && t.length===2 && !/L[0-9]|R[0-9]|[()]/.test(t.join(' ')))),'axis titles show ticker and metric only');
+    const legendToggle=()=>page.evaluate(()=>{
+      const c=Chart.getChart(document.getElementById('rc-chart-price'));
+      c.options.plugins.legend.onClick(null,{datasetIndex:1},{chart:c});
+      return {visible:c.isDatasetVisible(1),axis:c.options.scales.y1.display,other:c.options.scales.y.display};
+    });
+    assert.deepEqual(await legendToggle(),{visible:false,axis:false,other:true},'unticking a line hides its axis only');
+    assert.deepEqual(await legendToggle(),{visible:true,axis:true,other:true},'reticking restores its axis');
     assert.ok(axes[0].ranges[1].max<axes[0].ranges[0].min,'small-price ticker has its own scale');
     assert.ok(axes[0].ranges[2].min>axes[0].ranges[0].max,'large-price ticker has its own scale');
     await page.selectOption('#rc-axes','same'); axes=await axisInfo();
@@ -252,10 +258,10 @@ async function ui() {
     assert.match(await page.locator('.rc-summary-table tbody td').first().textContent(),/%/);
     const beforeMode = calls.length;
     await page.selectOption('#rc-mode','abs'); info = await charts();
-    assert.equal(info[1].title,'Change (price units)'); assert.equal(info[2].title,'Change (price units)');
+    assert.equal(info[1].title,'Change'); assert.equal(info[2].title,'Change');
     assert.equal((await page.locator('.rc-summary-table tbody td').first().textContent()).includes('%'),false);
     await page.selectOption('#rc-mode','pct'); info = await charts();
-    assert.equal(info[1].title,'Change (%)'); assert.equal(info[0].title,'Price (native units)');
+    assert.equal(info[1].title,'% Change'); assert.equal(info[0].title,'Price');
     assert.equal(calls.length,beforeMode,'mode changes reuse history');
     await page.selectOption('#rc-first','6m'); assert.ok((await charts()).every(c=>c===null));
     await analyze(); assert.equal(await page.textContent('#rc-title-first'),'Rolling 6 months change');
