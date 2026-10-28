@@ -230,10 +230,12 @@ async function ui() {
     const axisFetches=calls.length;
     const axisInfo=()=>page.evaluate(()=>['price','first','second'].map(id=>{
       const c=Chart.getChart(document.getElementById('rc-chart-'+id));
-      return {ids:c.data.datasets.map(d=>d.yAxisID),ranges:c.data.datasets.map(d=>({min:c.scales[d.yAxisID].min,max:c.scales[d.yAxisID].max})),width:c.chartArea.width};
+      return {visibleAxes:Object.values(c.options.scales).filter(s=>s.axis==='y' && s.display).length,axisTitles:Object.values(c.options.scales).filter(s=>s.axis==='y').map(s=>s.title.text),ids:c.data.datasets.map(d=>d.yAxisID),ranges:c.data.datasets.map(d=>({min:c.scales[d.yAxisID].min,max:c.scales[d.yAxisID].max})),width:c.chartArea.width};
     }));
     let axes=await axisInfo();
     assert.ok(axes.every(c=>new Set(c.ids).size===3),'each ticker gets a separate axis on all charts');
+    assert.ok(axes.every(c=>c.visibleAxes===2),'at most one visible scale per side');
+    assert.ok(axes.every(c=>c.axisTitles.every(t=>typeof t==='string' && !/Equity|Index/.test(t))),'compact unit titles omit vertical ticker names');
     assert.ok(axes[0].ranges[1].max<axes[0].ranges[0].min,'small-price ticker has its own scale');
     assert.ok(axes[0].ranges[2].min>axes[0].ranges[0].max,'large-price ticker has its own scale');
     await page.selectOption('#rc-axes','same'); axes=await axisInfo();

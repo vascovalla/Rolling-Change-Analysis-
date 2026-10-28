@@ -241,22 +241,22 @@
         const key = i ? 'y' + i : 'y';
         const color = separate ? colors[i % colors.length] : muted;
         yAxes[key] = { type: 'linear', position: i % 2 ? 'right' : 'left',
-          display: !separate || i < (selected.length <= 4 ? selected.length : 2),
-          title: { display: true, text: separate ? [selected[i], unit] : unit, color },
-          ticks: { color, callback: v => Number(v).toLocaleString() + suffix },
+          display: !separate || i < 2,
+          title: { display: true, text: unit, color, font: { size: 10 }, padding: 4 },
+          ticks: { color, maxTicksLimit: 6, padding: 6, font: { size: 11 }, callback: v => Number(v).toLocaleString(undefined, { maximumFractionDigits: 2, notation: Math.abs(v) >= 10000 ? 'compact' : 'standard' }) + suffix },
           grid: { color: grid, drawOnChartArea: i === 0 } };
       }
 
       charts.push(new Chart($('chart-' + id), { type: 'line', data: { labels, datasets }, options: {
         responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: 'index', intersect: false },
-        plugins: { legend: { labels: { color: muted, boxWidth: 15 } }, tooltip: { callbacks: {
+        plugins: { legend: { labels: { color: muted, usePointStyle: true, pointStyle: 'line', boxWidth: 22, padding: 18, font: { size: 11 } } }, tooltip: { callbacks: {
           label: ctx => {
             const plotted = ctx.dataset.label + ': ' + Number(ctx.parsed.y).toLocaleString(undefined, { maximumFractionDigits: 4 }) + suffix;
             const raw = ctx.dataset._raw[ctx.dataIndex];
             return !panel && scale !== 'raw' && raw !== null ? plotted + ' · Price: ' + raw.toLocaleString(undefined, { maximumFractionDigits: 4 }) : plotted;
           }
         } } },
-        scales: { x: { ticks: { color: muted, maxTicksLimit: 9 }, grid: { display: false } }, ...yAxes }
+        scales: { x: { ticks: { color: muted, maxTicksLimit: 7, maxRotation: 0 }, grid: { display: false } }, ...yAxes }
       } }));
     });
     drawSummary(from, to, mode);
