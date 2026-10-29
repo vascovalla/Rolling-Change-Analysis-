@@ -248,7 +248,26 @@
           display: true,
           title: { display: true, text: separate ? [selected[i], unit] : unit, color, font: { size: 10 }, padding: 4 },
           ticks: { color, maxTicksLimit: 6, padding: 6, font: { size: 11 }, callback: v => Number(v).toLocaleString(undefined, { maximumFractionDigits: 2, notation: Math.abs(v) >= 10000 ? 'compact' : 'standard' }) + suffix },
-          grid: { color: grid, drawOnChartArea: i === 0 } };
+          grid: {
+            color: context => suffix === '%' && context.tick?.value === 0 ? '#2C3040' : grid,
+            lineWidth: context => suffix === '%' && context.tick?.value === 0 ? 2 : 1,
+            drawOnChartArea: i === 0 } };
+        if (suffix === '%') {
+          // Symmetric bounds put zero at the same pixel on independent scales.
+          let peak = 0;
+          for (const dataset of datasets) {
+            if (dataset.yAxisID !== key) continue;
+            for (const value of dataset.data) {
+              if (Number.isFinite(value)) peak = Math.max(peak, Math.abs(value));
+            }
+          }
+          const power = peak > 0 ? 10 ** Math.floor(Math.log10(peak)) : 1;
+          const bound = [1, 2, 5, 10].find(n => n * power >= peak) * power;
+          yAxes[key].min = -bound;
+          yAxes[key].max = bound;
+          yAxes[key].ticks.stepSize = bound / 2;
+          yAxes[key].ticks.autoSkip = false;
+        }
       }
 
       charts.push(new Chart($('chart-' + id), { type: 'line', data: { labels, datasets }, options: {

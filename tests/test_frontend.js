@@ -245,6 +245,20 @@ async function ui() {
     });
     assert.deepEqual(await legendToggle(),{visible:false,axis:false,other:true},'unticking a line hides its axis only');
     assert.deepEqual(await legendToggle(),{visible:true,axis:true,other:true},'reticking restores its axis');
+    await page.click('[data-rc-price-scale=pct]');
+    const zeroAlignment=()=>page.evaluate(()=>['price','first','second'].map(id=>{
+      const c=Chart.getChart(document.getElementById('rc-chart-'+id));
+      const scales=Object.values(c.scales).filter(s=>s.axis==='y' && s.options.display);
+      return {pixels:scales.map(s=>s.getPixelForValue(0)),middle:(c.chartArea.top+c.chartArea.bottom)/2,
+        strongZero:scales.some(s=>s._gridLineItems.some(g=>g.width===2))};
+    }));
+    const aligned=await zeroAlignment();
+    assert.ok(aligned.every(c=>c.pixels.every(y=>Math.abs(y-c.middle)<0.01)),'all percentage axes align zero at chart midpoint');
+    assert.ok(aligned.every(c=>c.strongZero),'zero baseline has a heavier stroke');
+    await legendToggle();
+    assert.ok((await zeroAlignment()).every(c=>c.pixels.every(y=>Math.abs(y-c.middle)<0.01)),'zero alignment survives hiding a line');
+    await legendToggle();
+    await page.click('[data-rc-price-scale=raw]');
     assert.ok(axes[0].ranges[1].max<axes[0].ranges[0].min,'small-price ticker has its own scale');
     assert.ok(axes[0].ranges[2].min>axes[0].ranges[0].max,'large-price ticker has its own scale');
     await page.selectOption('#rc-axes','same'); axes=await axisInfo();
