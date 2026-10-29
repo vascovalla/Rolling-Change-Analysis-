@@ -93,4 +93,4 @@ The browser tests require Playwright and an Edge/Chromium browser. Tests use syn
 
 Extracted from `vascovalla/Risk-System` commit `0e2d41b` (v1168). The calendar math and prior-close fixes are retained. See `migration/` for a separately reviewable Risk source-removal patch. Existing Risk caches/databases are not deleted. The new repository is independent; it contains no Risk server or credentials.
 
-Percentage charts use symmetric independent scale bounds so every 0% aligns at the chart midpoint. The shared zero grid line is dark and thicker; raw price scales are unchanged.
+Percentage charts use symmetric independent scale bounds so every 0% aligns at the chart midpoint. The shared zero line is dark, thicker and dotted; raw price scales are unchanged.

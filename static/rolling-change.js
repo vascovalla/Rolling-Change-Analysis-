@@ -249,8 +249,8 @@
           title: { display: true, text: separate ? [selected[i], unit] : unit, color, font: { size: 10 }, padding: 4 },
           ticks: { color, maxTicksLimit: 6, padding: 6, font: { size: 11 }, callback: v => Number(v).toLocaleString(undefined, { maximumFractionDigits: 2, notation: Math.abs(v) >= 10000 ? 'compact' : 'standard' }) + suffix },
           grid: {
-            color: context => suffix === '%' && context.tick?.value === 0 ? '#2C3040' : grid,
-            lineWidth: context => suffix === '%' && context.tick?.value === 0 ? 2 : 1,
+            color: context => suffix === '%' && context.tick?.value === 0 ? 'transparent' : grid,
+            lineWidth: 1,
             drawOnChartArea: i === 0 } };
         if (suffix === '%') {
           // Symmetric bounds put zero at the same pixel on independent scales.
@@ -270,7 +270,16 @@
         }
       }
 
-      charts.push(new Chart($('chart-' + id), { type: 'line', data: { labels, datasets }, options: {
+      charts.push(new Chart($('chart-' + id), { type: 'line', data: { labels, datasets },
+        plugins: [{ id: 'rcZeroBaseline', afterDraw(chart) {
+          if (suffix !== '%') return;
+          const axis = Object.values(chart.scales).find(s => s.axis === 'y' && s.options.display);
+          if (!axis) return;
+          const y = axis.getPixelForValue(0), {ctx, chartArea} = chart;
+          ctx.save(); ctx.beginPath(); ctx.strokeStyle = '#2C3040'; ctx.lineWidth = 2;
+          ctx.lineCap = 'round'; ctx.setLineDash([1, 5]);
+          ctx.moveTo(chartArea.left, y); ctx.lineTo(chartArea.right, y); ctx.stroke(); ctx.restore();
+        }}], options: {
         responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: 'index', intersect: false },
         plugins: { legend: { onClick: (_event, item, legend) => {
           const chart = legend.chart;

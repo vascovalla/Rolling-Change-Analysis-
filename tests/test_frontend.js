@@ -250,11 +250,11 @@ async function ui() {
       const c=Chart.getChart(document.getElementById('rc-chart-'+id));
       const scales=Object.values(c.scales).filter(s=>s.axis==='y' && s.options.display);
       return {pixels:scales.map(s=>s.getPixelForValue(0)),middle:(c.chartArea.top+c.chartArea.bottom)/2,
-        strongZero:scales.some(s=>s._gridLineItems.some(g=>g.width===2))};
+        strongZero:c.config.plugins.some(p=>p.id==='rcZeroBaseline')};
     }));
     const aligned=await zeroAlignment();
     assert.ok(aligned.every(c=>c.pixels.every(y=>Math.abs(y-c.middle)<0.01)),'all percentage axes align zero at chart midpoint');
-    assert.ok(aligned.every(c=>c.strongZero),'zero baseline has a heavier stroke');
+    assert.ok(aligned.every(c=>c.strongZero),'dedicated dotted zero baseline is present');
     await legendToggle();
     assert.ok((await zeroAlignment()).every(c=>c.pixels.every(y=>Math.abs(y-c.middle)<0.01)),'zero alignment survives hiding a line');
     await legendToggle();
