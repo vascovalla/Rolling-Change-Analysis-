@@ -4,24 +4,15 @@ Only central-provider results supply verified names. Catalog search is an
 outage fallback, never a source of guessed instruments or reordered live hits.
 """
 from concurrent.futures import Future
-import re
 import threading
 import time
 
 from psycopg.types.json import Jsonb
 
+from instrument_names import normalize_security
+
 
 WARNING = 'Bloomberg instrument search unavailable; showing saved results where available.'
-
-
-def normalize_security(value):
-    raw = re.sub(r'\s+', ' ', value.strip())
-    match = re.search(r'<([a-z-]+)>$', raw, re.IGNORECASE)
-    if not match:
-        return raw
-    marker = match.group(1).lower()
-    suffix = {'m-mkt': 'M-Mkt'}.get(marker, marker.capitalize())
-    return f'{raw[:match.start()].rstrip()} {suffix}'
 
 
 class InstrumentResolver:
@@ -43,7 +34,7 @@ class InstrumentResolver:
         cleaned = ' '.join(query.split())
         if len(cleaned) < 2:
             return {'ok': True, 'items': []}
-        key = cleaned.casefold()
+        key = 'names-v2:' + cleaned.casefold()
         with self._lock:
             future = self._inflight.get(key)
             owner = future is None

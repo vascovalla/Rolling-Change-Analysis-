@@ -10,6 +10,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from instrument_names import enrich_search_names
+
 
 class AgentError(RuntimeError):
     """Safe to show to callers; never includes upstream bodies or credentials."""
@@ -66,9 +68,27 @@ class DataAgent:
                 if (not isinstance(payload, dict) or not isinstance(payload.get('data'), dict)
                         or not isinstance(payload['data'].get('results'), list)):
                     raise AgentError('Central instrument search returned an invalid response.')
-                return {'results': payload['data']['results']}
+                rows = payload['data']['results'][:10]
+                return {'results': enrich_search_names(rows, lambda securities, fields: self._reference(client, securities, fields))}
         except (httpx.HTTPError, ValueError, TypeError):
             raise AgentError('Central instrument search returned an invalid response or is unavailable.') from None
+
+    def _reference(self, client, securities, fields):
+        """Optional name metadata must never prevent using a search result."""
+        try:
+            response = client.post(
+                self.url + '/api/v1/bloomberg/bdp',
+                json={'securities':securities, 'fields':fields},
+                headers={'X-Service-Key':self._key},
+                timeout=httpx.Timeout(5, connect=3), follow_redirects=False)
+            if response.status_code != 200:
+                return {}
+            payload = response.json()
+            if not isinstance(payload, dict) or not isinstance(payload.get('data'), dict):
+                return {}
+            return {ticker:values for ticker, values in payload['data'].items() if isinstance(values, dict)}
+        except (httpx.HTTPError, ValueError, TypeError):
+            return {}
 
     def _fetch(self, client, body):
         try:

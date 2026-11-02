@@ -153,12 +153,17 @@ async function ui() {
     };
     await page.fill('#rc-search','nvda'); await page.getByRole('option',{name:/NVIDIA CORP.*NVDA US Equity/}).waitFor();
     await checkSearchBox();
+    assert.ok(await page.locator('#rc-search').evaluate(el=>el.getBoundingClientRect().width)>=600,'desktop ticker bar has room for full instrument names');
     await page.setViewportSize({width:390,height:844}); await checkSearchBox();
     await page.setViewportSize({width:1440,height:1100});
     catalog.push({ticker:'LONGNAME US Equity',name:'An exceptionally long instrument description '.repeat(5)});
     await page.fill('#rc-search','LONGNAME');
     await page.getByRole('option',{name:/exceptionally long/}).waitFor();
     await checkSearchBox();
+    assert.equal(await page.locator('#rc-suggestions .rc-option-name').first().textContent(),catalog.at(-1).name,'long names are retained in full');
+    await page.setViewportSize({width:390,height:844}); await checkSearchBox();
+    assert.equal(await page.locator('#rc-suggestions .rc-option-name').first().evaluate(el=>el.scrollWidth>el.clientWidth),false,'long names wrap on mobile');
+    await page.setViewportSize({width:1440,height:1100});
     await page.press('#rc-search','Escape');
     assert.equal(await page.locator('#rc-settings').isVisible(),true);
     assert.equal(await page.locator('[data-rc-price-scale=raw]').getAttribute('aria-pressed'),'true');
