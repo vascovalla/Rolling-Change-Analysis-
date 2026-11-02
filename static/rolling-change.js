@@ -365,7 +365,7 @@
           const axis = Object.values(chart.scales).find(s => s.axis === 'y' && s.options.display);
           if (!axis) return;
           const y = axis.getPixelForValue(0), {ctx, chartArea} = chart;
-          ctx.save(); ctx.beginPath(); ctx.strokeStyle = '#2C3040'; ctx.lineWidth = 2;
+          ctx.save(); ctx.beginPath(); ctx.strokeStyle = '#666666'; ctx.lineWidth = 2;
           ctx.lineCap = 'round'; ctx.setLineDash([1, 5]);
           ctx.moveTo(chartArea.left, y); ctx.lineTo(chartArea.right, y); ctx.stroke(); ctx.restore();
         }}], options: {
