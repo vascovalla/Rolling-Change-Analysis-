@@ -147,9 +147,13 @@
   const colors = ['#4e79a7', '#f28e2b', '#59a14f', '#e15759', '#b07aa1', '#76b7b2', '#edc949', '#af7aa1'];
   const text = (tag, content, cls) => { const e = document.createElement(tag); e.textContent = content; if (cls) e.className = cls; return e; };
   const SETTINGS_KEY = 'jcap.rolling-analysis.settings.v1';
-  let priceScaleChoice = null;
+  let priceScaleChoice = null, changeMode = 'pct';
   const priceScale = () => priceScaleChoice || (selected.length > 1 ? 'pct' : 'raw');
-  function syncPriceScale() {
+  function syncChartControls() {
+    document.querySelectorAll('[data-rc-change-mode]').forEach(button => {
+      const active = button.dataset.rcChangeMode === changeMode;
+      button.classList.toggle('active', active); button.setAttribute('aria-pressed', String(active));
+    });
     document.querySelectorAll('[data-rc-price-scale]').forEach(b => {
       const active = b.dataset.rcPriceScale === priceScale();
       b.classList.toggle('active', active); b.setAttribute('aria-pressed', String(active));
@@ -177,7 +181,7 @@
   }
   function save() {
     const customPeriods = Object.fromEntries(['first','second'].map(id => [id,{count:$(id+'-count').value,unit:$(id+'-unit').value}]));
-    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ selected, range, from: $('from').value, to: $('to').value, first: $('first').value, second: $('second').value, customPeriods, correlationPeriod:$('correlation-period').value, correlationCount:$('correlation-count').value, hiddenPairs:[...hiddenPairs], mode: $('mode').value, axes: $('axes').value, priceScale: priceScaleChoice })); } catch (_) {}
+    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ selected, range, from: $('from').value, to: $('to').value, first: $('first').value, second: $('second').value, customPeriods, correlationPeriod:$('correlation-period').value, correlationCount:$('correlation-count').value, hiddenPairs:[...hiddenPairs], mode: changeMode, axes: $('axes').value, priceScale: priceScaleChoice })); } catch (_) {}
   }
   function invalidate() {
     generation++; if (controller) controller.abort();
@@ -234,7 +238,7 @@
     $('search').value = ''; closeSuggestions(); $('search').focus();
   }
   function paintChips() {
-    syncPriceScale();
+    syncChartControls();
     $('help').hidden = !selected.length;
     $('status').classList.toggle('rc-empty', !selected.length);
     if (!selected.length) $('status').textContent = 'Select tickers to view rolling change analysis';
@@ -287,12 +291,12 @@
     destroy();
     $('results').classList.remove('rc-results-empty');
     const today = new Date().toISOString().slice(0, 10);
-    const from = $('from').value || shifted(today, '18m'), to = $('to').value || today, mode = $('mode').value;
+    const from = $('from').value || shifted(today, '18m'), to = $('to').value || today, mode = changeMode;
     const windows = [periodValue('first'), periodValue('second')];
     const scale = priceScale();
     const separate = $('axes').value === 'separate' && selected.length > 1;
     const overlay = priceOverlay(Object.fromEntries(selected.map(t => [t, history[t] || []])), scale, from, to);
-    syncPriceScale();
+    syncChartControls();
     $('price-note').textContent = overlay.warning || '';
     updateTitles();
     const labels = [...new Set(Object.values(history).flatMap(rows => rows.filter(r => r.date >= from && r.date <= to).map(r => r.date)))].sort();
@@ -473,7 +477,7 @@
       const short = wanted.filter(t => {
         const rows = history[t] || [];
         return rows.some(r => r.date >= from && r.date <= to) && [periodValue('first'), periodValue('second')].some(w => {
-          const values = rolling(rows, w, $('mode').value);
+          const values = rolling(rows, w, changeMode);
           return !rows.some((r, i) => r.date >= from && r.date <= to && values[i] !== null);
         });
       });
@@ -504,7 +508,7 @@
         if (['20','60','120','252','custom'].includes(saved.correlationPeriod)) $('correlation-period').value = saved.correlationPeriod;
         if (Number.isInteger(Number(saved.correlationCount)) && Number(saved.correlationCount)>=2 && Number(saved.correlationCount)<=500) $('correlation-count').value = saved.correlationCount;
         if (Array.isArray(saved.hiddenPairs)) hiddenPairs = new Set(saved.hiddenPairs.filter(key=>typeof key==='string'));
-        if (['pct', 'abs'].includes(saved.mode)) $('mode').value = saved.mode;
+        if (['pct', 'abs'].includes(saved.mode)) changeMode = saved.mode;
         if (['same','separate'].includes(saved.axes)) $('axes').value = saved.axes;
         if (['raw','pct','zscore'].includes(saved.priceScale)) priceScaleChoice = saved.priceScale;
         else if (saved.priceScale === 'rebase') priceScaleChoice = 'pct';
@@ -564,7 +568,11 @@
       }
     };
     document.querySelectorAll('[data-rc-price-scale]').forEach(b => { b.onclick = () => {
-      priceScaleChoice = b.dataset.rcPriceScale; syncPriceScale(); save();
+      priceScaleChoice = b.dataset.rcPriceScale; syncChartControls(); save();
+      if (Object.keys(history).length) draw();
+    }; });
+    document.querySelectorAll('[data-rc-change-mode]').forEach(button => { button.onclick = () => {
+      changeMode = button.dataset.rcChangeMode; syncChartControls(); save();
       if (Object.keys(history).length) draw();
     }; });
     $('axes').onchange = () => { save(); if (Object.keys(history).length) draw(); };
@@ -577,11 +585,10 @@
       range = !$('from').value && !$('to').value ? '18m' : 'custom';
       applyRange(); markRange(); invalidate(); save(); paintChips();
     }; });
-    ['first', 'second', 'mode'].forEach(id => { $(id).onchange = () => {
+    ['first', 'second'].forEach(id => { $(id).onchange = () => {
       syncCustomControls();
       // A changed horizon can require older prices: reload before showing results.
-      if (id === 'mode' && Object.keys(history).length && !$('run').disabled) { draw(); save(); }
-      else { invalidate(); save(); }
+      invalidate(); save();
     }; });
     ['first-count','first-unit','second-count','second-unit','correlation-period','correlation-count'].forEach(id => { $(id).onchange = () => {
       syncCustomControls(); invalidate(); save(); validSettings();

@@ -39,6 +39,8 @@ Each page load starts with both calendar boxes blank. Analysis uses the latest *
 
 ## Price overlay scale
 
+The Price header groups the display controls together: **Price scale** (Price / % Change / Z-score) for the price chart, followed by **Rolling changes** (% Change / Absolute Change) for both rolling-change charts and the summary. Switching either group redraws from loaded prices, including during an in-progress update; it does not clear charts, cancel that update or fetch prices again. Both choices are saved in this browser.
+
 Use the controls beside the Price chart: **Price**, **% Change**, **Z-score**. One selected instrument defaults to native price; multiple instruments default to % Change. An explicit choice is saved in this browser.
 
 % Change uses the earliest shared actual closing date with positive baseline prices inside the displayed range. Both a $1,000-to-$1,100 move and a $10-to-$11 move become 0%-to-10%. Points before the shared start stay gaps. Instruments without a positive starting price remain gaps; if the available instruments have no common start, the chart explains why normalization is unavailable.

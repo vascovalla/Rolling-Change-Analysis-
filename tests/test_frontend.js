@@ -166,6 +166,8 @@ async function ui() {
     await page.setViewportSize({width:1440,height:1100});
     await page.press('#rc-search','Escape');
     assert.equal(await page.locator('#rc-settings').isVisible(),true);
+    assert.equal(await page.locator('#rc-settings #rc-mode').count(),0,'change type moved out of the main toolbar');
+    assert.equal(await page.locator('.rc-price-header [aria-label="Rolling change type"]').count(),1,'rolling change buttons sit beside the price scale');
     assert.equal(await page.locator('[data-rc-price-scale=raw]').getAttribute('aria-pressed'),'true');
     assert.equal(await page.locator('#rc-chart-first').isVisible(),false);
     await page.click('[data-rc-range="1m"]');
@@ -325,10 +327,10 @@ async function ui() {
     assert.equal(await page.locator('.rc-summary-table tbody tr').count(),12);
     assert.match(await page.locator('.rc-summary-table tbody td').first().textContent(),/%/);
     const beforeMode = calls.length;
-    await page.selectOption('#rc-mode','abs'); info = await charts();
+    await page.click('[data-rc-change-mode=abs]'); info = await charts();
     assert.equal(info[1].title,'Change'); assert.equal(info[2].title,'Change');
     assert.equal((await page.locator('.rc-summary-table tbody td').first().textContent()).includes('%'),false);
-    await page.selectOption('#rc-mode','pct'); info = await charts();
+    await page.click('[data-rc-change-mode=pct]'); info = await charts();
     assert.equal(info[1].title,'% Change'); assert.equal(info[0].title,'Price');
     assert.equal(calls.length,beforeMode,'mode changes reuse history');
     await page.selectOption('#rc-first','6m'); assert.ok((await charts()).every(c=>c===null));
@@ -358,7 +360,14 @@ async function ui() {
 
     // Explicit cancellation retains charts; clearing cancels and removes every result.
     hold = true; await page.click('#rc-run'); await page.waitForTimeout(100);
-    assert.equal(heldHistory.length,1); await page.click('#rc-cancel');
+    assert.equal(heldHistory.length,1);
+    const modeFetches=calls.length;
+    await page.click('[data-rc-change-mode=abs]');
+    assert.ok((await charts()).every(chart=>chart!==null),'switching change type during an update keeps all charts');
+    assert.equal(await page.locator('#rc-run').isDisabled(),true,'display change leaves the data update running');
+    assert.equal(calls.length,modeFetches,'display change uses loaded prices without another request');
+    await page.click('[data-rc-change-mode=pct]');
+    await page.click('#rc-cancel');
     heldHistory.splice(0).forEach(r=>r()); await page.waitForTimeout(150);
     assert.match(await page.textContent('#rc-status'),/cancelled/);
     assert.ok((await charts())[0].values.some(v=>v!==null));
@@ -372,7 +381,7 @@ async function ui() {
     // Browser regression for a holiday predecessor outside the nominal request start.
     boundary = true; await add('AAPL US Equity');
     await page.fill('#rc-from','2026-01-05'); await page.fill('#rc-to','2026-01-06');
-    await page.selectOption('#rc-first','1m'); await page.selectOption('#rc-mode','abs'); await analyze();
+    await page.selectOption('#rc-first','1m'); await page.click('[data-rc-change-mode=abs]'); await analyze();
     const twelveMonth = page.locator('.rc-summary-table tbody tr').nth(3);
     assert.deepEqual(await twelveMonth.locator('td').allTextContents(),['+11.0','0']);
     assert.match(await twelveMonth.locator('td').last().getAttribute('title'),/^2 valid observations/);
@@ -384,7 +393,7 @@ async function ui() {
     await page.reload(); await page.waitForFunction(()=>document.getElementById('rc-to').max.length>0);
     assert.equal(await page.locator('.rc-chip').count(),1);
     assert.match(await page.locator('.rc-chip').textContent(),/AAPL/);
-    assert.equal(await page.inputValue('#rc-mode'),'abs');
+    assert.equal(await page.locator('[data-rc-change-mode=abs]').getAttribute('aria-pressed'),'true','rolling mode survives reload');
     assert.equal(await page.inputValue('#rc-axes'),'same','axis choice persists on reload');
     assert.equal(await page.locator('[data-rc-price-scale=raw]').getAttribute('aria-pressed'),'true','explicit scale survives reload');
     assert.equal(await page.inputValue('#rc-from'),'','reload calendars are blank');

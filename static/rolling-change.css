@@ -78,6 +78,9 @@ button:disabled { cursor:wait; opacity:.55; }
 .rc-price-header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; }
 .rc-price-header h3 { margin:0; }
 .rc-scale-controls { display:flex; flex-wrap:wrap; gap:4px; }
+.rc-chart-controls { display:flex; flex-wrap:wrap; align-items:center; gap:14px 24px; }
+.rc-control-group { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.rc-control-label { color:var(--muted); font-size:11px; }
 #rc-price-note { margin:8px 0 14px; }
 
 #rc-axes-note { margin:6px 0; }
