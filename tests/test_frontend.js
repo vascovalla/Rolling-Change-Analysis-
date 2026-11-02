@@ -111,6 +111,7 @@ async function ui() {
     await page.waitForFunction(() => document.getElementById('rc-to').max.length > 0);
     assert.equal(await page.inputValue('#rc-from'),'','fresh calendars are blank');
     assert.equal(await page.inputValue('#rc-axes'),'separate','separate axes default');
+    assert.deepEqual(await page.locator('#rc-correlation-period option').allTextContents(),['5 days','10 days','1 month','3 months','6 months','1 year','Custom…']);
     assert.equal(await page.locator('#rc-settings .rc-ranges [data-rc-range=all]').count(),1,'period buttons share the settings row');
     assert.equal(await page.locator('[data-rc-range="18m"]').count(),0,'18M is a date fallback, not a button');
     const ready = () => page.waitForFunction(() => !document.getElementById('rc-run').disabled);
@@ -320,7 +321,7 @@ async function ui() {
     assert.equal(await page.textContent('#rc-title-second'),'Rolling 2 weeks change');
     assert.ok(calls.at(-1).searchParams.get('from')<'2025-01-01','long correlation window requests extra warm-up');
     await page.selectOption('#rc-second','3m');
-    await page.selectOption('#rc-first','1m'); await page.selectOption('#rc-correlation-period','60');
+    await page.selectOption('#rc-first','1m'); await page.selectOption('#rc-correlation-period','63');
     await analyze();
     const axisFetches=calls.length;
     const axisInfo=()=>page.evaluate(()=>['price','first','second'].map(id=>{

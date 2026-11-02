@@ -325,8 +325,8 @@
       const label = $(id).value === 'custom' ? count+' '+unit+(count===1?'':'s') : $(id).selectedOptions[0].textContent.toLowerCase();
       $('title-' + id).textContent = 'Rolling ' + label + ' change';
     });
-    const correlationWindow = $('correlation-period').value === 'custom' ? $('correlation-count').value : $('correlation-period').value;
-    $('title-correlation').textContent = 'Rolling correlation · ' + correlationWindow + ' days';
+    const correlationWindow = $('correlation-period').value === 'custom' ? $('correlation-count').value + ' days' : $('correlation-period').selectedOptions[0].textContent;
+    $('title-correlation').textContent = 'Rolling correlation · ' + correlationWindow;
   }
   function destroy() { charts.forEach(c => c.destroy()); charts = []; }
   function drawSummary(from, to, mode) {
@@ -572,8 +572,11 @@
             } catch (_) {}
           }
         });
-        if (['20','60','120','252','custom'].includes(saved.correlationPeriod)) $('correlation-period').value = saved.correlationPeriod;
         if (Number.isInteger(Number(saved.correlationCount)) && Number(saved.correlationCount)>=2 && Number(saved.correlationCount)<=500) $('correlation-count').value = saved.correlationCount;
+        if ([...$('correlation-period').options].some(option=>option.value===saved.correlationPeriod)) $('correlation-period').value = saved.correlationPeriod;
+        else if (['20','60','120'].includes(saved.correlationPeriod)) {
+          $('correlation-period').value = 'custom'; $('correlation-count').value = saved.correlationPeriod;
+        }
         if (Array.isArray(saved.hiddenPairs)) hiddenPairs = new Set(saved.hiddenPairs.filter(key=>typeof key==='string'));
         if (Array.isArray(saved.correlationSeries)) correlationSeries = saved.correlationSeries.filter(row=>row && typeof row==='object').map(row=>({left:canonical(row.left)||'',right:canonical(row.right)||''}));
         if (['pct', 'abs'].includes(saved.mode)) changeMode = saved.mode;
