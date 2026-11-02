@@ -2,7 +2,12 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { canonical, shifted, normalize, rolling, percentile, summary } = require('../static/rolling-change.js');
+const { canonical, shifted, normalize, rolling, percentile, summary, percentileColor } = require('../static/rolling-change.js');
+assert.equal(percentileColor(null),'','missing percentiles have no colour');
+const rgba = rank => percentileColor(rank).match(/[\d.]+/g).map(Number);
+assert.equal(rgba(50)[3],0,'median percentile is neutral');
+assert.ok(rgba(13)[0]>rgba(13)[1] && rgba(13)[3]>rgba(22)[3] && rgba(22)[3]>0,'low ranks fade smoothly from red toward the median');
+assert.ok(rgba(94)[1]>rgba(94)[0] && rgba(94)[3]>rgba(68)[3] && rgba(68)[3]>0,'high ranks deepen smoothly toward green');
 assert.equal(canonical('  aapl   us EQUITY '), 'AAPL US Equity');
 assert.equal(canonical('CO1 Cmdty'), 'CO1 Comdty');
 assert.equal(canonical('CO1 Crncy'), 'CO1 Curncy');
@@ -111,6 +116,8 @@ async function ui() {
     await page.waitForFunction(() => document.getElementById('rc-to').max.length > 0);
     assert.equal(await page.inputValue('#rc-from'),'','fresh calendars are blank');
     assert.equal(await page.inputValue('#rc-axes'),'separate','separate axes default');
+    assert.equal(await page.locator('#rc-summary-note').count(),0,'summary explanation removed');
+    assert.equal((await page.locator('body').textContent()).includes('Rolling change compares each close'),false,'bottom explanation removed');
     assert.deepEqual(await page.locator('#rc-correlation-period option').allTextContents(),['5 days','10 days','1 month','3 months','6 months','1 year','Custom…']);
     assert.equal(await page.locator('#rc-settings .rc-ranges [data-rc-range=all]').count(),1,'period buttons share the settings row');
     assert.equal(await page.locator('[data-rc-range="18m"]').count(),0,'18M is a date fallback, not a button');

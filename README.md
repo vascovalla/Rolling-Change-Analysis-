@@ -55,7 +55,7 @@ The **Rolling correlation** chart below the change charts automatically shows ev
 
 Rolling windows use calendar dates with month-end clamping. For each actual close, the baseline is the last available close on or before the lookback date. Percentage change = `(price / baseline - 1) * 100`; absolute change = `price - baseline`. A missing baseline or zero percentage denominator produces a gap. Prices/absolute changes use native instrument units; no FX conversion is implied.
 
-Percentiles rank valid rolling changes inside the selected displayed period, including the latest observation. Ties use average ranks. Fewer than two valid samples show a dash. Red is the bottom decile; green the top decile. Each table shows its actual latest observation date. Custom ranges including warm-up are limited to 4,000 days.
+Percentiles rank valid rolling changes inside the selected displayed period, including the latest observation. Ties use average ranks. Fewer than two valid samples show a dash. Percentile cells use a continuous red–white–green gradient: low ranks are red, the 50th percentile is neutral, and high ranks are green. Colour intensity follows the percentile, independent of the absolute change or its sign; there are no fixed decile colour cutoffs. Each table shows its actual latest observation date. Custom ranges including warm-up are limited to 4,000 days.
 
 ## Import saved history
 

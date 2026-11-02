@@ -73,6 +73,13 @@
       return { label: window === '1y' ? '12M' : window.toUpperCase(), latest, percentile: percentile(latest, sample), count: sample.length };
     }) };
   }
+  function percentileColor(rank) {
+    if (rank === null || !Number.isFinite(rank)) return '';
+    const value = Math.max(0, Math.min(100, rank));
+    const channels = value <= 50 ? '220, 65, 65' : '40, 165, 95';
+    const opacity = (Math.abs(value - 50) / 50 * .28).toFixed(3);
+    return `rgba(${channels}, ${opacity})`;
+  }
   function priceOverlay(prices, scale, from, to) {
     const entries = Object.entries(prices);
     const visible = entries.map(([ticker, rows]) => [ticker, rows.filter(r => r.date >= from && r.date <= to)]);
@@ -140,7 +147,7 @@
     });
   }
   // Export pure calculations for deterministic tests without a browser or live feed.
-  if (typeof module !== 'undefined' && module.exports) module.exports = { canonical, shifted, normalize, rolling, percentile, summary, priceOverlay, rollingCorrelation };
+  if (typeof module !== 'undefined' && module.exports) module.exports = { canonical, shifted, normalize, rolling, percentile, summary, priceOverlay, rollingCorrelation, percentileColor };
   if (!root.document) return;
   const $ = id => document.getElementById('rc-' + id);
   let selected = [], history = {}, charts = [], initialized = false, matches = [], active = -1, generation = 0, controller, range = '18m';
@@ -204,7 +211,7 @@
   }
   function invalidate() {
     generation++; if (controller) controller.abort();
-    $('summary-tables').replaceChildren(); $('summary-note').textContent = 'Analyze tickers to see their latest rolling changes and historical percentiles.';
+    $('summary-tables').replaceChildren();
     $('price-note').textContent = '';
     history = {}; destroy(); $('results').classList.add('rc-results-empty'); updateTitles(); $('run').disabled = false; $('cancel').hidden = true;
     $('status').textContent = selected.length ? 'Ready. Select Analyze to use saved prices and fill missing dates.' : 'Select tickers to view rolling change analysis';
@@ -298,12 +305,11 @@
         const td = text('td', value); if (latest === null) td.title = 'Insufficient history or a zero percentage base at the latest close.'; tr.append(td);
         const rank = text('td', period.percentile === null ? '—' : String(Math.round(period.percentile)));
         rank.title = period.count + ' valid observations in the selected date range. Percentile uses average ranks for ties; at least two observations are required.';
-        if (period.percentile !== null) rank.className = period.percentile <= 10 ? 'rc-percentile-low' : period.percentile >= 90 ? 'rc-percentile-high' : '';
+        rank.style.backgroundColor = percentileColor(period.percentile);
         tr.append(rank);
       }
       card.append(table); container.append(card);
     }
-    $('summary-note').textContent = 'Latest = change at each ticker’s last close on or before the end date. PCTL ranks that change against valid daily rolling changes within the selected date range (including the latest; ties use average ranks). Red ≤10th percentile; green ≥90th. Hover over a percentile for its sample count. — means insufficient data. Absolute changes use native price units.';
   }
   function draw() {
     if (!validSettings()) return;

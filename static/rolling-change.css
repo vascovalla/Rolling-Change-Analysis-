@@ -57,9 +57,6 @@ button:disabled { cursor:wait; opacity:.55; }
 #pane-rollingchange .rc-summary-table thead th { font-size:10px; font-weight:600; color:var(--muted); background:transparent; }
 #pane-rollingchange .rc-summary-table tbody th { font-weight:400; background:transparent; color:var(--text); position:static; }
 #pane-rollingchange .rc-summary-table tbody tr:first-child td { font-weight:700; }
-#pane-rollingchange .rc-summary-table td.rc-percentile-low { background:rgba(220,65,65,.13); }
-#pane-rollingchange .rc-summary-table td.rc-percentile-high { background:rgba(40,165,95,.13); }
-#rc-summary-note { margin:16px 0 0; }
 
 @media(max-width:650px) {
   body { padding:16px 8px 28px; }
