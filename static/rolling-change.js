@@ -139,22 +139,8 @@
       return {date:row.date, value};
     });
   }
-  function validateCorrelationSeries(series, selectedTickers) {
-    const available = new Set(selectedTickers), seen = new Set();
-    return series.map(row => {
-      const left = canonical(row?.left), right = canonical(row?.right);
-      const key = left && right ? JSON.stringify([left,right].sort()) : '';
-      let error = '';
-      if (!left || !right) error = 'Choose two tickers for this series.';
-      else if (left === right) error = 'Choose two different tickers.';
-      else if (!available.has(left) || !available.has(right)) error = 'Select both tickers in the main ticker list.';
-      else if (seen.has(key)) error = 'This pair is already configured.';
-      if (!error) seen.add(key);
-      return {left,right,key,error};
-    });
-  }
   // Export pure calculations for deterministic tests without a browser or live feed.
-  if (typeof module !== 'undefined' && module.exports) module.exports = { canonical, shifted, normalize, rolling, percentile, summary, priceOverlay, rollingCorrelation, validateCorrelationSeries };
+  if (typeof module !== 'undefined' && module.exports) module.exports = { canonical, shifted, normalize, rolling, percentile, summary, priceOverlay, rollingCorrelation };
   if (!root.document) return;
   const $ = id => document.getElementById('rc-' + id);
   let selected = [], history = {}, charts = [], initialized = false, matches = [], active = -1, generation = 0, controller, range = '18m';
@@ -175,49 +161,6 @@
   }
   let knownCatalog = new Map(), searchGeneration = 0, searchController, searchTimer;
   let hiddenPairs = new Set();
-  let correlationSeries = [];
-  function configuredCorrelations() { return validateCorrelationSeries(correlationSeries, selected); }
-  function paintCorrelationSeries() {
-    const container = $('correlation-series'); container.replaceChildren();
-    const states = configuredCorrelations();
-    correlationSeries.forEach((series, index) => {
-      const row = text('div', '', 'rc-correlation-series');
-      row.setAttribute('role','group'); row.setAttribute('aria-label','Correlation series '+(index+1));
-      row.append(text('span','Series '+(index+1),'rc-series-label'));
-      ['left','right'].forEach((side, column) => {
-        const label = text('label',column ? 'Ticker B' : 'Ticker A');
-        const select = document.createElement('select'); select.dataset.correlationSide = side;
-        select.setAttribute('aria-label','Series '+(index+1)+' ticker '+(column ? 'B' : 'A'));
-        const empty = text('option','Choose ticker…'); empty.value = ''; select.append(empty);
-        const options = [...selected];
-        if (series[side] && !options.includes(series[side])) options.unshift(series[side]);
-        options.forEach(ticker => {
-          const option = text('option',ticker + (selected.includes(ticker) ? '' : ' (not selected)'));
-          option.value = ticker; option.disabled = !selected.includes(ticker); select.append(option);
-        });
-        select.value = series[side]; select.title = knownCatalog.get(series[side])?.name || series[side];
-        select.onchange = () => { series[side] = select.value; correlationSeriesChanged(); };
-        label.append(select); row.append(label);
-      });
-      const remove = text('button','Delete','rc-button'); remove.type = 'button';
-      remove.setAttribute('aria-label','Delete correlation series '+(index+1));
-      remove.onclick = () => { correlationSeries.splice(index,1); correlationSeriesChanged(); };
-      row.append(remove);
-      if (states[index].error) {
-        const warning = text('span',states[index].error,'rc-series-warning');
-        warning.setAttribute('role','status'); row.append(warning);
-      }
-      container.append(row);
-    });
-    if (!Object.keys(history).length) $('correlation-note').textContent = correlationSeries.length
-      ? 'Choose two different tickers for each series, then select Analyze to load prices.'
-      : 'Add a series and choose two tickers from the main ticker list. No pairs are added automatically.';
-  }
-  function correlationSeriesChanged() {
-    const keys = new Set(configuredCorrelations().filter(row=>!row.error).map(row=>row.key));
-    hiddenPairs = new Set([...hiddenPairs].filter(key=>keys.has(key)));
-    paintCorrelationSeries(); save(); redrawCorrelation();
-  }
   function redrawCorrelation() {
     if (!Object.keys(history).length) return;
     try { correlationPeriod(); }
@@ -249,7 +192,7 @@
   }
   function save() {
     const customPeriods = Object.fromEntries(['first','second'].map(id => [id,{count:$(id+'-count').value,unit:$(id+'-unit').value}]));
-    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ selected, range, from: $('from').value, to: $('to').value, first: $('first').value, second: $('second').value, customPeriods, correlationPeriod:$('correlation-period').value, correlationCount:$('correlation-count').value, correlationSeries, hiddenPairs:[...hiddenPairs], mode: changeMode, axes: $('axes').value, priceScale: priceScaleChoice })); } catch (_) {}
+    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ selected, range, from: $('from').value, to: $('to').value, first: $('first').value, second: $('second').value, customPeriods, correlationPeriod:$('correlation-period').value, correlationCount:$('correlation-count').value, hiddenPairs:[...hiddenPairs], mode: changeMode, axes: $('axes').value, priceScale: priceScaleChoice })); } catch (_) {}
   }
   function invalidate() {
     generation++; if (controller) controller.abort();
@@ -306,7 +249,6 @@
     $('search').value = ''; closeSuggestions(); $('search').focus();
   }
   function paintChips() {
-    paintCorrelationSeries();
     syncChartControls();
     $('help').hidden = !selected.length;
     $('status').classList.toggle('rc-empty', !selected.length);
@@ -456,15 +398,17 @@
   }
   function drawCorrelation(labels, muted, grid) {
     const period = correlationPeriod(), datasets = [];
-    const pairs = configuredCorrelations().filter(row=>!row.error);
     let hasValues = false;
-    for (const {left,right,key} of pairs) {
+    for (let i=0; i<selected.length; i++) {
+      for (let j=i+1; j<selected.length; j++) {
+        const left=selected[i], right=selected[j], key=JSON.stringify([left,right].sort());
         const values = new Map(rollingCorrelation(history[left] || [], history[right] || [], period).map(row => [row.date,row.value]));
         const data = labels.map(date => values.get(date) ?? null), index = datasets.length;
         if (data.some(value => value !== null)) hasValues = true;
         datasets.push({label:left+' / '+right, _pairKey:key, data, hidden:hiddenPairs.has(key), borderColor:colors[index % colors.length], borderDash:index<colors.length?[]:[6,3+Math.floor(index/colors.length)], borderWidth:1.7, pointRadius:0, pointHitRadius:7, spanGaps:false});
     }
-    $('correlation-note').textContent = !pairs.length ? 'Add a series and choose two different tickers from the main ticker list. No pairs are added automatically.' :
+    }
+    $('correlation-note').textContent = selected.length < 2 ? 'Select at least two tickers to view their rolling correlation.' :
       'Pearson correlation of percentage returns between shared closing dates; window = '+period+' shared trading days. No forward-filled prices. Click a legend pair to hide or show it.' +
       (hasValues ? '' : ' Insufficient shared history or constant returns: no correlation available. Select Analyze to load any additional history.');
     charts.push(new Chart($('chart-correlation'), {type:'line', data:{labels,datasets}, options:{
@@ -488,7 +432,7 @@
     if (!selected.length) { $('status').textContent = 'Add at least one ticker.'; return; }
     if (!isoDate(from) || !isoDate(to) || from > to || to > today) { $('status').textContent = 'Choose a valid date range ending today or earlier.'; return; }
     const correlationLookback = new Date(+isoDate(from) - (correlationPeriod()+1)*3*86400000).toISOString().slice(0,10);
-    const earliest = [shifted(from, periodValue('first')), shifted(from, periodValue('second')), shifted(from, '1y'), ...(configuredCorrelations().some(row=>!row.error) ? [correlationLookback] : [])].sort()[0];
+    const earliest = [shifted(from, periodValue('first')), shifted(from, periodValue('second')), shifted(from, '1y'), ...(selected.length > 1 ? [correlationLookback] : [])].sort()[0];
     if ((+isoDate(to) - +isoDate(earliest)) / 86400000 > 4000) {
       $('status').textContent = 'This range plus its lookback exceeds 4,000 calendar days.'; return;
     }
@@ -578,7 +522,6 @@
           $('correlation-period').value = 'custom'; $('correlation-count').value = saved.correlationPeriod;
         }
         if (Array.isArray(saved.hiddenPairs)) hiddenPairs = new Set(saved.hiddenPairs.filter(key=>typeof key==='string'));
-        if (Array.isArray(saved.correlationSeries)) correlationSeries = saved.correlationSeries.filter(row=>row && typeof row==='object').map(row=>({left:canonical(row.left)||'',right:canonical(row.right)||''}));
         if (['pct', 'abs'].includes(saved.mode)) changeMode = saved.mode;
         if (['same','separate'].includes(saved.axes)) $('axes').value = saved.axes;
         if (['raw','pct','zscore'].includes(saved.priceScale)) priceScaleChoice = saved.priceScale;
@@ -664,10 +607,6 @@
     ['first-count','first-unit','second-count','second-unit'].forEach(id => { $(id).onchange = () => {
       syncCustomControls(); invalidate(); save(); validSettings();
     }; });
-    $('correlation-add').onclick = () => {
-      correlationSeries.push({left:'',right:''}); correlationSeriesChanged();
-      $('correlation-series').lastElementChild.querySelector('select').focus();
-    };
     ['correlation-period','correlation-count'].forEach(id => { $(id).onchange = () => {
       syncCustomControls(); save(); redrawCorrelation();
     }; });

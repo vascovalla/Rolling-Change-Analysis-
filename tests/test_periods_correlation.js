@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { shifted, rolling, rollingCorrelation, validateCorrelationSeries } = require('../static/rolling-change.js');
+const { shifted, rolling, rollingCorrelation } = require('../static/rolling-change.js');
 
 test('custom calendar periods use the prior available close and month-end clamping', () => {
   assert.equal(shifted('2026-03-31', '5d'), '2026-03-26');
@@ -43,22 +43,4 @@ test('long constant-return histories remain undefined despite floating-point rou
   const constant = prices(Array(1000).fill(.01));
   const varying = prices(Array.from({length:1000},(_,i)=>(i%3)*.01));
   assert.ok(rollingCorrelation(constant,varying,60).every(row=>row.value===null));
-});
-test('only explicitly configured, distinct, selected correlation pairs are valid', () => {
-  const selected=['A Index','B Index','C Index'];
-  assert.deepEqual(validateCorrelationSeries([],selected),[]);
-  const rows=validateCorrelationSeries([
-    {left:'A Index',right:'B Index'},
-    {left:'B Index',right:'A Index'},
-    {left:'C Index',right:'C Index'},
-    {left:'A Index',right:''},
-    {left:'A Index',right:'MISSING Index'},
-    {left:'C Index',right:'B Index'},
-  ],selected);
-  assert.equal(rows.filter(row=>!row.error).length,2);
-  assert.match(rows[1].error,/already/);
-  assert.match(rows[2].error,/different/);
-  assert.match(rows[3].error,/two tickers/);
-  assert.match(rows[4].error,/main ticker list/);
-  assert.equal(rows[0].key,JSON.stringify(['A Index','B Index']));
 });
