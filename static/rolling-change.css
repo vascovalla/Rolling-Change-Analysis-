@@ -94,4 +94,11 @@ button:disabled { cursor:wait; opacity:.55; }
 .rc-custom-period { display:inline-flex; flex-wrap:wrap; align-items:center; gap:8px; }
 .rc-custom-period input, #rc-correlation-count { width:76px; }
 .rc-correlation-controls { margin:0; gap:10px; }
+#rc-correlation-series { display:grid; gap:8px; margin-top:14px; }
+#rc-correlation-series:empty { display:none; }
+.rc-correlation-series { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:10px; border:1px solid var(--border); border-radius:4px; }
+.rc-series-label, .rc-correlation-series label { color:var(--muted); font-size:11px; }
+.rc-correlation-series label { display:flex; flex:1 1 220px; align-items:center; gap:8px; min-width:0; }
+.rc-correlation-series select { flex:1; width:0; min-width:0; padding:6px; border:1px solid var(--border); border-radius:4px; color:var(--text); background:var(--card); }
+.rc-series-warning { flex-basis:100%; color:var(--muted); font-size:11px; }
 [hidden] { display:none !important; }
