@@ -88,3 +88,7 @@ button:disabled { cursor:wait; opacity:.55; }
 .rc-chart-plot { position:relative; width:100%; height:100%; }
 
 #rc-price-note:empty { display:none; }
+.rc-custom-period { display:inline-flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.rc-custom-period input, #rc-correlation-count { width:76px; }
+.rc-correlation-controls { margin:0; gap:10px; }
+[hidden] { display:none !important; }

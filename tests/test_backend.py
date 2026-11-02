@@ -486,6 +486,8 @@ def test_predecessor_one_bad_ticker_does_not_block_healthy_long_gap(tmp_path, co
 def test_explicit_import_reports_affected_rows(connect, tmp_path):
     path = tmp_path / 'prices.json'
     path.write_text(json.dumps({'data': {'A': {'dates': ['2026-10-23'], 'last': [10]}}}))
+    # Keep the file revision older than the explicit replacement snapshot.
+    os.utime(path, (NOW, NOW))
     s = service(connect, lambda *args: {}, path)
     assert s.seed() == 1
     assert s.seed() == 0

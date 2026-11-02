@@ -3,8 +3,18 @@
   'use strict';
   const WINDOWS = { '1w': [0, 7], '1m': [1, 0], '2m': [2, 0], '3m': [3, 0], '6m': [6, 0], '1y': [12, 0], '2y': [24, 0] };
   const DATE_WINDOWS = { ...WINDOWS, '18m': [18, 0] };
+  function periodParts(window) {
+    if (Object.hasOwn(DATE_WINDOWS, window)) return DATE_WINDOWS[window];
+    const match = String(window).match(/^([1-9]\d{0,3})([dwmy])$/);
+    if (!match) throw new RangeError('Choose a positive whole-number period.');
+    const count = Number(match[1]), unit = match[2];
+    if (count * ({d:1,w:7,m:31,y:366}[unit]) > 2000) throw new RangeError('Custom periods must not exceed 2,000 calendar days.');
+    return unit === 'm' || unit === 'y' ? [count * (unit === 'y' ? 12 : 1), 0] : [0, count * (unit === 'w' ? 7 : 1)];
+  }
   function canonical(text) {
-    const s = String(text || '').trim().replace(/\s+/g, ' ');
+    const aliases = { cmdty: 'Comdty', crncy: 'Curncy', prfd: 'Pfd' };
+    const s = String(text || '').trim().replace(/\s+/g, ' ')
+      .replace(/ (cmdty|crncy|prfd)$/i, (_, suffix) => ' ' + aliases[suffix.toLowerCase()]);
     if (!/^[a-z0-9][a-z0-9 .\/&-]{0,55} (equity|index|comdty|curncy|corp|govt|pfd|m-mkt|mtge|muni)$/i.test(s)) return null;
     const p = s.split(' '), suffix = p.pop().toLowerCase();
     return p.join(' ').toUpperCase() + ' ' + (suffix === 'm-mkt' ? 'M-Mkt' : suffix[0].toUpperCase() + suffix.slice(1));
@@ -16,7 +26,7 @@
     return Number.isFinite(+date) && date.toISOString().slice(0, 10) === value ? date : null;
   }
   function shifted(iso, window) {
-    const d = isoDate(iso), [months, days] = DATE_WINDOWS[window];
+    const d = isoDate(iso), [months, days] = periodParts(window);
     if (months) {
       const day = d.getUTCDate();
       d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() - months);
@@ -93,8 +103,44 @@
     }
     return { series, anchorDate, warning: anchorDate ? '' : 'No common date with positive starting prices. Choose Price to see native values.' };
   }
+  function rollingCorrelation(left, right, period) {
+    if (!Number.isInteger(period) || period < 2 || period > 500) throw new RangeError('Correlation needs 2–500 shared trading observations.');
+    const other = new Map(right.map(row => [row.date, row.value]));
+    const shared = left.filter(row => Number.isFinite(row.value) && Number.isFinite(other.get(row.date)));
+    const returns = [];
+    let x0, y0, sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, valid = 0;
+    function accumulate(pair, sign) {
+      if (!pair) return;
+      const [x, y] = pair;
+      sx += sign*x; sy += sign*y; sxx += sign*x*x; syy += sign*y*y; sxy += sign*x*y; valid += sign;
+    }
+    return shared.map((row, i) => {
+      let pair = null;
+      if (i && shared[i-1].value !== 0 && other.get(shared[i-1].date) !== 0) {
+        const x = row.value / shared[i-1].value - 1, y = other.get(row.date) / other.get(shared[i-1].date) - 1;
+        if (Number.isFinite(x) && Number.isFinite(y)) {
+          if (x0 === undefined) { x0 = x; y0 = y; }
+          pair = [x-x0, y-y0];
+        }
+      }
+      returns.push(pair); accumulate(pair, 1);
+      if (i >= period) accumulate(returns[i-period], -1);
+      let value = null;
+      if (valid === period) {
+        const vx = sxx - sx*sx/period, vy = syy - sy*sy/period;
+        // Price division and subtraction can introduce a few ulps of noise even
+        // for exactly constant returns. Include that absolute precision floor.
+        const precisionFloor = origin => period * (Number.EPSILON * Math.max(1, Math.abs(origin)) * 8) ** 2;
+        if (vx > Math.max(precisionFloor(x0), Number.EPSILON * sxx * 8) && vy > Math.max(precisionFloor(y0), Number.EPSILON * syy * 8)) {
+          const correlation = (sxy - sx*sy/period) / Math.sqrt(vx*vy);
+          if (Number.isFinite(correlation)) value = Math.max(-1, Math.min(1, correlation));
+        }
+      }
+      return {date:row.date, value};
+    });
+  }
   // Export pure calculations for deterministic tests without a browser or live feed.
-  if (typeof module !== 'undefined' && module.exports) module.exports = { canonical, shifted, normalize, rolling, percentile, summary, priceOverlay };
+  if (typeof module !== 'undefined' && module.exports) module.exports = { canonical, shifted, normalize, rolling, percentile, summary, priceOverlay, rollingCorrelation };
   if (!root.document) return;
   const $ = id => document.getElementById('rc-' + id);
   let selected = [], history = {}, charts = [], initialized = false, matches = [], active = -1, generation = 0, controller, range = '18m';
@@ -110,8 +156,28 @@
     });
   }
   let knownCatalog = new Map(), searchGeneration = 0, searchController, searchTimer;
+  let hiddenPairs = new Set();
+  function periodValue(id) {
+    const value = $(id).value === 'custom' ? $(id+'-count').value + $(id+'-unit').value : $(id).value;
+    periodParts(value);
+    return value;
+  }
+  function correlationPeriod() {
+    const value = Number($('correlation-period').value === 'custom' ? $('correlation-count').value : $('correlation-period').value);
+    if (!Number.isInteger(value) || value < 2 || value > 500) throw new RangeError('Choose 2–500 shared trading observations for correlation.');
+    return value;
+  }
+  function validSettings() {
+    try { periodValue('first'); periodValue('second'); correlationPeriod(); return true; }
+    catch (error) { $('status').textContent = error.message; return false; }
+  }
+  function syncCustomControls() {
+    ['first','second'].forEach(id => { $(id+'-custom').hidden = $(id).value !== 'custom'; });
+    $('correlation-custom').hidden = $('correlation-period').value !== 'custom';
+  }
   function save() {
-    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ selected, range, from: $('from').value, to: $('to').value, first: $('first').value, second: $('second').value, mode: $('mode').value, axes: $('axes').value, priceScale: priceScaleChoice })); } catch (_) {}
+    const customPeriods = Object.fromEntries(['first','second'].map(id => [id,{count:$(id+'-count').value,unit:$(id+'-unit').value}]));
+    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ selected, range, from: $('from').value, to: $('to').value, first: $('first').value, second: $('second').value, customPeriods, correlationPeriod:$('correlation-period').value, correlationCount:$('correlation-count').value, hiddenPairs:[...hiddenPairs], mode: $('mode').value, axes: $('axes').value, priceScale: priceScaleChoice })); } catch (_) {}
   }
   function invalidate() {
     generation++; if (controller) controller.abort();
@@ -180,7 +246,14 @@
     });
   }
   function updateTitles() {
-    ['first', 'second'].forEach(id => { $('title-' + id).textContent = 'Rolling ' + $(id).selectedOptions[0].textContent.toLowerCase() + ' change'; });
+    const unitNames = {d:'day',w:'week',m:'month',y:'year'};
+    ['first', 'second'].forEach(id => {
+      const count = Number($(id+'-count').value), unit = unitNames[$(id+'-unit').value];
+      const label = $(id).value === 'custom' ? count+' '+unit+(count===1?'':'s') : $(id).selectedOptions[0].textContent.toLowerCase();
+      $('title-' + id).textContent = 'Rolling ' + label + ' change';
+    });
+    const correlationWindow = $('correlation-period').value === 'custom' ? $('correlation-count').value : $('correlation-period').value;
+    $('title-correlation').textContent = 'Rolling correlation · ' + correlationWindow + ' observations';
   }
   function destroy() { charts.forEach(c => c.destroy()); charts = []; }
   function drawSummary(from, to, mode) {
@@ -210,11 +283,12 @@
     $('summary-note').textContent = 'Latest = change at each ticker’s last close on or before the end date. PCTL ranks that change against valid daily rolling changes within the selected date range (including the latest; ties use average ranks). Red ≤10th percentile; green ≥90th. Hover over a percentile for its sample count. — means insufficient data. Absolute changes use native price units.';
   }
   function draw() {
+    if (!validSettings()) return;
     destroy();
     $('results').classList.remove('rc-results-empty');
     const today = new Date().toISOString().slice(0, 10);
     const from = $('from').value || shifted(today, '18m'), to = $('to').value || today, mode = $('mode').value;
-    const windows = [$('first').value, $('second').value];
+    const windows = [periodValue('first'), periodValue('second')];
     const scale = priceScale();
     const separate = $('axes').value === 'separate' && selected.length > 1;
     const overlay = priceOverlay(Object.fromEntries(selected.map(t => [t, history[t] || []])), scale, from, to);
@@ -304,16 +378,46 @@
         scales: { x: { ticks: { color: muted, maxTicksLimit: 7, maxRotation: 0 }, grid: { display: false } }, ...yAxes }
       } }));
     });
+    drawCorrelation(labels, muted, grid);
     drawSummary(from, to, mode);
   }
+  function drawCorrelation(labels, muted, grid) {
+    const period = correlationPeriod(), datasets = [];
+    let hasValues = false;
+    for (let i=0; i<selected.length; i++) {
+      for (let j=i+1; j<selected.length; j++) {
+        const left = selected[i], right = selected[j], key = JSON.stringify([left,right].sort());
+        const values = new Map(rollingCorrelation(history[left] || [], history[right] || [], period).map(row => [row.date,row.value]));
+        const data = labels.map(date => values.get(date) ?? null), index = datasets.length;
+        if (data.some(value => value !== null)) hasValues = true;
+        datasets.push({label:left+' / '+right, _pairKey:key, data, hidden:hiddenPairs.has(key), borderColor:colors[index % colors.length], borderDash:index<colors.length?[]:[6,3+Math.floor(index/colors.length)], borderWidth:1.7, pointRadius:0, pointHitRadius:7, spanGaps:false});
+      }
+    }
+    $('correlation-note').textContent = selected.length < 2 ? 'Select at least two securities to compare returns.' :
+      'Pearson correlation of percentage returns between shared closing dates; window = '+period+' paired returns. No forward-filled prices. Click a legend pair to hide or show it.' +
+      (hasValues ? '' : ' Insufficient shared history or constant returns: no correlation available.');
+    charts.push(new Chart($('chart-correlation'), {type:'line', data:{labels,datasets}, options:{
+      responsive:true, maintainAspectRatio:false, animation:false, interaction:{mode:'index',intersect:false},
+      plugins:{legend:{onClick:(_event,item,legend)=>{
+        const chart=legend.chart, index=item.datasetIndex, key=chart.data.datasets[index]._pairKey;
+        chart.setDatasetVisibility(index,!chart.isDatasetVisible(index));
+        if (chart.isDatasetVisible(index)) hiddenPairs.delete(key); else hiddenPairs.add(key);
+        save(); chart.update('none');
+      }, labels:{color:muted,usePointStyle:true,pointStyle:'line',boxWidth:22,padding:18,font:{size:11}}},
+      tooltip:{callbacks:{label:context=>context.dataset.label+': '+Number(context.parsed.y).toFixed(3)}}},
+      scales:{x:{ticks:{color:muted,maxTicksLimit:7,maxRotation:0},grid:{display:false}},y:{min:-1,max:1,title:{display:true,text:'Correlation',color:muted},ticks:{color:muted,stepSize:.5},grid:{color:grid}}}
+    }}));
+  }
   async function analyze() {
+    if (!validSettings()) return;
     const today = new Date().toISOString().slice(0, 10);
     const emptyDates = !$('from').value && !$('to').value;
     const from = emptyDates ? shifted(today, '18m') : $('from').value;
     const to = emptyDates ? today : $('to').value;
     if (!selected.length) { $('status').textContent = 'Add at least one ticker.'; return; }
     if (!isoDate(from) || !isoDate(to) || from > to || to > today) { $('status').textContent = 'Choose a valid date range ending today or earlier.'; return; }
-    const earliest = [shifted(from, $('first').value), shifted(from, $('second').value), shifted(from, '1y')].sort()[0];
+    const correlationLookback = new Date(+isoDate(from) - (correlationPeriod()+1)*3*86400000).toISOString().slice(0,10);
+    const earliest = [shifted(from, periodValue('first')), shifted(from, periodValue('second')), shifted(from, '1y'), ...(selected.length > 1 ? [correlationLookback] : [])].sort()[0];
     if ((+isoDate(to) - +isoDate(earliest)) / 86400000 > 4000) {
       $('status').textContent = 'This range plus its lookback exceeds 4,000 calendar days.'; return;
     }
@@ -368,7 +472,7 @@
       const missing = wanted.filter(t => !(history[t] || []).some(r => r.date >= from && r.date <= to));
       const short = wanted.filter(t => {
         const rows = history[t] || [];
-        return rows.some(r => r.date >= from && r.date <= to) && [$('first').value, $('second').value].some(w => {
+        return rows.some(r => r.date >= from && r.date <= to) && [periodValue('first'), periodValue('second')].some(w => {
           const values = rolling(rows, w, $('mode').value);
           return !rows.some((r, i) => r.date >= from && r.date <= to && values[i] !== null);
         });
@@ -386,8 +490,20 @@
       const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null');
       if (saved) {
         selected = [...new Set((Array.isArray(saved.selected) ? saved.selected : []).map(canonical).filter(Boolean))];
-        if (Object.hasOwn(WINDOWS, saved.first)) $('first').value = saved.first;
-        if (Object.hasOwn(WINDOWS, saved.second)) $('second').value = saved.second;
+        ['first','second'].forEach(id => {
+          if (Object.hasOwn(WINDOWS, saved[id])) $(id).value = saved[id];
+          const custom = saved.customPeriods?.[id];
+          if (custom && ['d','w','m','y'].includes(custom.unit)) {
+            try {
+              periodParts(custom.count + custom.unit);
+              $(id+'-count').value = custom.count; $(id+'-unit').value = custom.unit;
+              if (saved[id] === 'custom') $(id).value = 'custom';
+            } catch (_) {}
+          }
+        });
+        if (['20','60','120','252','custom'].includes(saved.correlationPeriod)) $('correlation-period').value = saved.correlationPeriod;
+        if (Number.isInteger(Number(saved.correlationCount)) && Number(saved.correlationCount)>=2 && Number(saved.correlationCount)<=500) $('correlation-count').value = saved.correlationCount;
+        if (Array.isArray(saved.hiddenPairs)) hiddenPairs = new Set(saved.hiddenPairs.filter(key=>typeof key==='string'));
         if (['pct', 'abs'].includes(saved.mode)) $('mode').value = saved.mode;
         if (['same','separate'].includes(saved.axes)) $('axes').value = saved.axes;
         if (['raw','pct','zscore'].includes(saved.priceScale)) priceScaleChoice = saved.priceScale;
@@ -402,7 +518,7 @@
       $('from').value = range === 'all' ? new Date(+isoDate(now) - 2600 * 86400000).toISOString().slice(0, 10) : range === 'ytd' ? now.slice(0, 4) + '-01-01' : shifted(now, range);
     };
     applyRange();
-    paintChips(); updateTitles();
+    syncCustomControls(); paintChips(); updateTitles();
     const markRange = () => document.querySelectorAll('[data-rc-range]').forEach(b => { b.classList.toggle('active', b.dataset.rcRange === range); b.setAttribute('aria-pressed', String(b.dataset.rcRange === range)); });
     markRange();
     document.querySelectorAll('[data-rc-range]').forEach(b => { b.onclick = () => {
@@ -462,9 +578,13 @@
       applyRange(); markRange(); invalidate(); save(); paintChips();
     }; });
     ['first', 'second', 'mode'].forEach(id => { $(id).onchange = () => {
+      syncCustomControls();
       // A changed horizon can require older prices: reload before showing results.
       if (id === 'mode' && Object.keys(history).length && !$('run').disabled) { draw(); save(); }
       else { invalidate(); save(); }
+    }; });
+    ['first-count','first-unit','second-count','second-unit','correlation-period','correlation-count'].forEach(id => { $(id).onchange = () => {
+      syncCustomControls(); invalidate(); save(); validSettings();
     }; });
     $('cancel').onclick = () => {
       generation++; if (controller) controller.abort();
