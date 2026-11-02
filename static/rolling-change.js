@@ -146,6 +146,14 @@
   let selected = [], history = {}, charts = [], initialized = false, matches = [], active = -1, generation = 0, controller, range = '18m';
   const colors = ['#4e79a7', '#f28e2b', '#59a14f', '#e15759', '#b07aa1', '#76b7b2', '#edc949', '#af7aa1'];
   const text = (tag, content, cls) => { const e = document.createElement(tag); e.textContent = content; if (cls) e.className = cls; return e; };
+  const zeroBaseline = { id: 'rcZeroBaseline', afterDraw(chart) {
+    const axis = Object.values(chart.scales).find(s => s.axis === 'y' && s.options.display);
+    if (!axis) return;
+    const y = axis.getPixelForValue(0), {ctx, chartArea} = chart;
+    ctx.save(); ctx.beginPath(); ctx.strokeStyle = '#808080'; ctx.lineWidth = 2;
+    ctx.lineCap = 'round'; ctx.setLineDash([1, 5]);
+    ctx.moveTo(chartArea.left, y); ctx.lineTo(chartArea.right, y); ctx.stroke(); ctx.restore();
+  }};
   const SETTINGS_KEY = 'jcap.rolling-analysis.settings.v1';
   let priceScaleChoice = null, changeMode = 'pct';
   const priceScale = () => priceScaleChoice || (selected.length > 1 ? 'pct' : 'raw');
@@ -360,15 +368,7 @@
       }
 
       charts.push(new Chart($('chart-' + id), { type: 'line', data: { labels, datasets },
-        plugins: [{ id: 'rcZeroBaseline', afterDraw(chart) {
-          if (suffix !== '%') return;
-          const axis = Object.values(chart.scales).find(s => s.axis === 'y' && s.options.display);
-          if (!axis) return;
-          const y = axis.getPixelForValue(0), {ctx, chartArea} = chart;
-          ctx.save(); ctx.beginPath(); ctx.strokeStyle = '#808080'; ctx.lineWidth = 2;
-          ctx.lineCap = 'round'; ctx.setLineDash([1, 5]);
-          ctx.moveTo(chartArea.left, y); ctx.lineTo(chartArea.right, y); ctx.stroke(); ctx.restore();
-        }}], options: {
+        plugins: suffix === '%' ? [zeroBaseline] : [], options: {
         responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: 'index', intersect: false },
         plugins: { legend: { onClick: (_event, item, legend) => {
           const chart = legend.chart;
@@ -411,7 +411,7 @@
     $('correlation-note').textContent = selected.length < 2 ? 'Select at least two tickers to view their rolling correlation.' :
       'Pearson correlation of percentage returns between shared closing dates; window = '+period+' shared trading days. No forward-filled prices. Click a legend pair to hide or show it.' +
       (hasValues ? '' : ' Insufficient shared history or constant returns: no correlation available. Select Analyze to load any additional history.');
-    charts.push(new Chart($('chart-correlation'), {type:'line', data:{labels,datasets}, options:{
+    charts.push(new Chart($('chart-correlation'), {type:'line', data:{labels,datasets}, plugins:[zeroBaseline], options:{
       responsive:true, maintainAspectRatio:false, animation:false, interaction:{mode:'index',intersect:false},
       plugins:{legend:{onClick:(_event,item,legend)=>{
         const chart=legend.chart, index=item.datasetIndex, key=chart.data.datasets[index]._pairKey;
@@ -420,7 +420,7 @@
         save(); chart.update('none');
       }, labels:{color:muted,usePointStyle:true,pointStyle:'line',boxWidth:22,padding:18,font:{size:11}}},
       tooltip:{callbacks:{label:context=>context.dataset.label+': '+Number(context.parsed.y).toFixed(3)}}},
-      scales:{x:{ticks:{color:muted,maxTicksLimit:7,maxRotation:0},grid:{display:false}},y:{min:-1,max:1,title:{display:true,text:'Correlation',color:muted},ticks:{color:muted,stepSize:.5},grid:{color:grid}}}
+      scales:{x:{ticks:{color:muted,maxTicksLimit:7,maxRotation:0},grid:{display:false}},y:{min:-1,max:1,title:{display:true,text:'Correlation',color:muted},ticks:{color:muted,stepSize:.5},grid:{color:context=>context.tick?.value===0?'transparent':grid}}}
     }}));
   }
   async function analyze() {
