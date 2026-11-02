@@ -104,7 +104,7 @@
     return { series, anchorDate, warning: anchorDate ? '' : 'No common date with positive starting prices. Choose Price to see native values.' };
   }
   function rollingCorrelation(left, right, period) {
-    if (!Number.isInteger(period) || period < 2 || period > 500) throw new RangeError('Correlation needs 2–500 shared trading observations.');
+    if (!Number.isInteger(period) || period < 2 || period > 500) throw new RangeError('Correlation needs 2–500 shared trading days.');
     const other = new Map(right.map(row => [row.date, row.value]));
     const shared = left.filter(row => Number.isFinite(row.value) && Number.isFinite(other.get(row.date)));
     const returns = [];
@@ -236,7 +236,7 @@
   }
   function correlationPeriod() {
     const value = Number($('correlation-period').value === 'custom' ? $('correlation-count').value : $('correlation-period').value);
-    if (!Number.isInteger(value) || value < 2 || value > 500) throw new RangeError('Choose 2–500 shared trading observations for correlation.');
+    if (!Number.isInteger(value) || value < 2 || value > 500) throw new RangeError('Choose 2–500 shared trading days for correlation.');
     return value;
   }
   function validSettings() {
@@ -326,7 +326,7 @@
       $('title-' + id).textContent = 'Rolling ' + label + ' change';
     });
     const correlationWindow = $('correlation-period').value === 'custom' ? $('correlation-count').value : $('correlation-period').value;
-    $('title-correlation').textContent = 'Rolling correlation · ' + correlationWindow + ' observations';
+    $('title-correlation').textContent = 'Rolling correlation · ' + correlationWindow + ' days';
   }
   function destroy() { charts.forEach(c => c.destroy()); charts = []; }
   function drawSummary(from, to, mode) {
@@ -465,7 +465,7 @@
         datasets.push({label:left+' / '+right, _pairKey:key, data, hidden:hiddenPairs.has(key), borderColor:colors[index % colors.length], borderDash:index<colors.length?[]:[6,3+Math.floor(index/colors.length)], borderWidth:1.7, pointRadius:0, pointHitRadius:7, spanGaps:false});
     }
     $('correlation-note').textContent = !pairs.length ? 'Add a series and choose two different tickers from the main ticker list. No pairs are added automatically.' :
-      'Pearson correlation of percentage returns between shared closing dates; window = '+period+' paired returns. No forward-filled prices. Click a legend pair to hide or show it.' +
+      'Pearson correlation of percentage returns between shared closing dates; window = '+period+' shared trading days. No forward-filled prices. Click a legend pair to hide or show it.' +
       (hasValues ? '' : ' Insufficient shared history or constant returns: no correlation available. Select Analyze to load any additional history.');
     charts.push(new Chart($('chart-correlation'), {type:'line', data:{labels,datasets}, options:{
       responsive:true, maintainAspectRatio:false, animation:false, interaction:{mode:'index',intersect:false},
