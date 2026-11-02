@@ -3,6 +3,7 @@
   'use strict';
   const WINDOWS = { '1w': [0, 7], '1m': [1, 0], '2m': [2, 0], '3m': [3, 0], '6m': [6, 0], '1y': [12, 0], '2y': [24, 0] };
   const DATE_WINDOWS = { ...WINDOWS, '18m': [18, 0] };
+  const PERCENTILE_COLORS = { low:[139,0,0], high:[0,100,0] };
   function periodParts(window) {
     if (Object.hasOwn(DATE_WINDOWS, window)) return DATE_WINDOWS[window];
     const match = String(window).match(/^([1-9]\d{0,3})([dwmy])$/);
@@ -76,9 +77,20 @@
   function percentileColor(rank) {
     if (rank === null || !Number.isFinite(rank)) return '';
     const value = Math.max(0, Math.min(100, rank));
-    const channels = value <= 50 ? '220, 65, 65' : '40, 165, 95';
-    const opacity = (Math.abs(value - 50) / 50 * .28).toFixed(3);
-    return `rgba(${channels}, ${opacity})`;
+    const channels = value <= 50 ? PERCENTILE_COLORS.low : PERCENTILE_COLORS.high;
+    const opacity = (Math.abs(value - 50) / 50).toFixed(3);
+    return `rgba(${channels.join(', ')}, ${opacity})`;
+  }
+  function percentileTextColor(rank) {
+    if (rank === null || !Number.isFinite(rank)) return '';
+    const value = Math.max(0, Math.min(100, rank)), opacity = Math.abs(value - 50) / 50;
+    const channels = value <= 50 ? PERCENTILE_COLORS.low : PERCENTILE_COLORS.high;
+    const linear = channels.map(channel => {
+      const s = (channel * opacity + 255 * (1 - opacity)) / 255;
+      return s <= .04045 ? s / 12.92 : ((s + .055) / 1.055) ** 2.4;
+    });
+    const luminance = .2126 * linear[0] + .7152 * linear[1] + .0722 * linear[2];
+    return luminance < .179 ? '#ffffff' : '#000000';
   }
   function priceOverlay(prices, scale, from, to) {
     const entries = Object.entries(prices);
@@ -306,6 +318,7 @@
         const rank = text('td', period.percentile === null ? '—' : String(Math.round(period.percentile)));
         rank.title = period.count + ' valid observations in the selected date range. Percentile uses average ranks for ties; at least two observations are required.';
         rank.style.backgroundColor = percentileColor(period.percentile);
+        rank.style.color = percentileTextColor(period.percentile);
         tr.append(rank);
       }
       card.append(table); container.append(card);
