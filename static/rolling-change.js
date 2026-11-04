@@ -44,6 +44,17 @@
     });
     return [...rows].sort(([a], [b]) => a.localeCompare(b)).map(([date, value]) => ({ date, value }));
   }
+  // Fill dates absent from a series; explicit nulls still mean undefined calculations.
+  function forwardFill(labels, values) {
+    const observations = [...values].sort(([a], [b]) => a.localeCompare(b));
+    let last = null, next = 0;
+    return labels.map(date => {
+      while (next < observations.length && observations[next][0] <= date) {
+        last = observations[next++][1];
+      }
+      return last;
+    });
+  }
   function rolling(rows, window, mode) {
     // Walk actual observations, never forward-fill the current close across holidays.
     let previous = -1;
@@ -159,7 +170,7 @@
     });
   }
   // Export pure calculations for deterministic tests without a browser or live feed.
-  if (typeof module !== 'undefined' && module.exports) module.exports = { canonical, shifted, normalize, rolling, percentile, summary, priceOverlay, rollingCorrelation, percentileColor };
+  if (typeof module !== 'undefined' && module.exports) module.exports = { canonical, shifted, normalize, rolling, percentile, summary, priceOverlay, rollingCorrelation, percentileColor, forwardFill };
   if (!root.document) return;
   const $ = id => document.getElementById('rc-' + id);
   let selected = [], history = {}, charts = [], initialized = false, matches = [], active = -1, generation = 0, controller, range = '18m';
@@ -333,7 +344,7 @@
     const windows = [periodValue('first'), periodValue('second')];
     const scale = priceScale();
     const separate = $('axes').value === 'separate' && selected.length > 1;
-    const overlay = priceOverlay(Object.fromEntries(selected.map(t => [t, history[t] || []])), scale, from, to);
+    const overlay = priceOverlay(Object.fromEntries(selected.map(t => [t, history[t] || []])), scale, scale === 'pct' ? from : '', to);
     syncChartControls();
     $('price-note').textContent = overlay.warning || '';
     updateTitles();
@@ -350,7 +361,7 @@
         const values = panel ? rolling(rows, windows[panel - 1], mode) : rows.map(r => r.value);
         const map = new Map(rows.map((r, j) => [r.date, values[j]]));
         const raw = new Map(rows.map(r => [r.date, panel ? r.value : r.raw]));
-        return { label: ticker, yAxisID: separate && i ? 'y' + i : 'y', _raw: labels.map(d => raw.has(d) ? raw.get(d) : null), data: labels.map(d => map.has(d) ? map.get(d) : null), borderColor: colors[i % colors.length], borderDash: i < colors.length ? [] : [6, 3 + Math.floor(i / colors.length)], borderWidth: 1.7, pointRadius: 0, pointHitRadius: 7, spanGaps: false };
+        return { label: ticker, yAxisID: separate && i ? 'y' + i : 'y', _raw: forwardFill(labels, raw), data: forwardFill(labels, map), borderColor: colors[i % colors.length], borderDash: i < colors.length ? [] : [6, 3 + Math.floor(i / colors.length)], borderWidth: 1.7, pointRadius: 0, pointHitRadius: 7, spanGaps: false };
       });
       const suffix = panel ? (mode === 'pct' ? '%' : '') : (scale === 'pct' ? '%' : scale === 'zscore' ? ' SD' : '');
       const priceAxis = {raw:'Price',pct:'% Change',zscore:'Z-score'}[scale];
@@ -360,7 +371,7 @@
       for (let i = 0; i < axisCount; i++) {
         const key = i ? 'y' + i : 'y';
         const color = separate ? colors[i % colors.length] : muted;
-        yAxes[key] = { type: 'linear', position: i % 2 ? 'right' : 'left',
+        yAxes[key] = { type: 'linear', position: 'right',
           display: true,
           title: { display: true, text: separate ? [selected[i], unit] : unit, color, font: { size: 10 }, padding: 4 },
           ticks: { color, maxTicksLimit: 6, padding: 6, font: { size: 11 }, callback: v => Number(v).toLocaleString(undefined, { maximumFractionDigits: 2, notation: Math.abs(v) >= 10000 ? 'compact' : 'standard' }) + suffix },
@@ -422,13 +433,13 @@
       for (let j=i+1; j<selected.length; j++) {
         const left=selected[i], right=selected[j], key=JSON.stringify([left,right].sort());
         const values = new Map(rollingCorrelation(history[left] || [], history[right] || [], period).map(row => [row.date,row.value]));
-        const data = labels.map(date => values.get(date) ?? null), index = datasets.length;
+        const data = forwardFill(labels, values), index = datasets.length;
         if (data.some(value => value !== null)) hasValues = true;
         datasets.push({label:left+' / '+right, _pairKey:key, data, hidden:hiddenPairs.has(key), borderColor:colors[index % colors.length], borderDash:index<colors.length?[]:[6,3+Math.floor(index/colors.length)], borderWidth:1.7, pointRadius:0, pointHitRadius:7, spanGaps:false});
     }
     }
     $('correlation-note').textContent = selected.length < 2 ? 'Select at least two tickers to view their rolling correlation.' :
-      'Pearson correlation of percentage returns between shared closing dates; window = '+period+' shared trading days. No forward-filled prices. Click a legend pair to hide or show it.' +
+      'Pearson correlation of percentage returns between shared closing dates; window = '+period+' shared trading days. Chart gaps carry the last value forward. Click a legend pair to hide or show it.' +
       (hasValues ? '' : ' Insufficient shared history or constant returns: no correlation available. Select Analyze to load any additional history.');
     charts.push(new Chart($('chart-correlation'), {type:'line', data:{labels,datasets}, plugins:[zeroBaseline], options:{
       responsive:true, maintainAspectRatio:false, animation:false, interaction:{mode:'index',intersect:false},
@@ -439,7 +450,7 @@
         save(); chart.update('none');
       }, labels:{color:muted,usePointStyle:true,pointStyle:'line',boxWidth:22,padding:18,font:{size:11}}},
       tooltip:{callbacks:{label:context=>context.dataset.label+': '+Number(context.parsed.y).toFixed(3)}}},
-      scales:{x:{ticks:{color:muted,maxTicksLimit:7,maxRotation:0},grid:{display:false}},y:{min:-1,max:1,title:{display:true,text:'Correlation',color:muted},ticks:{color:muted,stepSize:.5},grid:{color:context=>context.tick?.value===0?'transparent':grid}}}
+      scales:{x:{ticks:{color:muted,maxTicksLimit:7,maxRotation:0},grid:{display:false}},y:{position:'right',min:-1,max:1,title:{display:true,text:'Correlation',color:muted},ticks:{color:muted,stepSize:.5},grid:{color:context=>context.tick?.value===0?'transparent':grid}}}
     }}));
   }
   async function analyze() {

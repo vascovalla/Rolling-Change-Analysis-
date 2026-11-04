@@ -2,7 +2,10 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { canonical, shifted, normalize, rolling, percentile, summary, percentileColor } = require('../static/rolling-change.js');
+const { canonical, shifted, normalize, rolling, percentile, summary, percentileColor, forwardFill } = require('../static/rolling-change.js');
+assert.deepEqual(forwardFill(['01','02','03','04','05','06','07'],new Map([['02',0],['04',null],['06',5]])),[null,0,0,null,null,5,5], 'forward fill carries zero and trailing values, leaves leading gaps and undefined calculations empty');
+assert.deepEqual(forwardFill(['2026-06-01','2026-06-02'],new Map([['2026-05-29',100],['2026-06-02',102]])),[100,102], 'known closes before the visible range seed forward fill');
+assert.deepEqual(forwardFill(['2026-06-01'],new Map([['2026-05-28',100],['2026-05-29',null]])),[null], 'prior undefined calculations reset the carried value');
 assert.equal(percentileColor(null),'','missing percentiles have no colour');
 const rgba = rank => percentileColor(rank).match(/[\d.]+/g).map(Number);
 assert.equal(rgba(50)[3],0,'median percentile is neutral');
@@ -67,7 +70,7 @@ async function ui() {
   const origin = `http://127.0.0.1:${server.address().port}`;
   const calls = [], searches = [], pageErrors = [], unexpected = [];
   let browser;
-  let fail = false, refreshing = false, hold = false, catalogFail = false, stale = false, boundary = false;
+  let fail = false, refreshing = false, hold = false, catalogFail = false, stale = false, boundary = false, gaps = false;
   let heldHistory = [], heldCatalog = [];
   const fixture = { dates: [], last: [] };
   for (let d = new Date('2024-12-30T00:00:00Z'), i = 0; d <= new Date('2026-10-26T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 1), i++) {
@@ -103,7 +106,7 @@ async function ui() {
         const full = snapshot.boundary ? { dates:boundaryRows.map(r=>r.date), last:boundaryRows.map(r=>r.value) } : {dates:fixture.dates,last:fixture.last.map(v=>v*(ticker==='SPX Index'?10:ticker==='700 HK Equity'?0.01:1))};
         const from = url.searchParams.get('from'), to = url.searchParams.get('to');
         const rows = full.dates.map((date,i)=>({date,value:full.last[i]}));
-        const visible = rows.filter(r=>r.date>=from && r.date<=to);
+        const visible = rows.filter(r=>r.date>=from && r.date<=to && !(gaps && ticker==='SPX Index' && r.date==='2026-09-15'));
         const predecessor = rows.filter(r=>r.date<from).at(-1);
         if (url.searchParams.get('predecessor')==='1' && predecessor) visible.unshift(predecessor);
         data[ticker] = {dates:visible.map(r=>r.date),last:visible.map(r=>r.value)};
@@ -303,7 +306,7 @@ async function ui() {
     const axisFetches=calls.length;
     const axisInfo=()=>page.evaluate(()=>['price','first','second'].map(id=>{
       const c=Chart.getChart(document.getElementById('rc-chart-'+id));
-      return {visibleAxes:Object.values(c.options.scales).filter(s=>s.axis==='y' && s.display).length,axisTitles:Object.values(c.options.scales).filter(s=>s.axis==='y').map(s=>s.title.text),ids:c.data.datasets.map(d=>d.yAxisID),ranges:c.data.datasets.map(d=>({min:c.scales[d.yAxisID].min,max:c.scales[d.yAxisID].max})),width:c.chartArea.width};
+      return {visibleAxes:Object.values(c.options.scales).filter(s=>s.axis==='y' && s.display).length,positions:Object.values(c.scales).filter(s=>s.axis==='y').map(s=>s.position),axisTitles:Object.values(c.options.scales).filter(s=>s.axis==='y').map(s=>s.title.text),ids:c.data.datasets.map(d=>d.yAxisID),ranges:c.data.datasets.map(d=>({min:c.scales[d.yAxisID].min,max:c.scales[d.yAxisID].max})),width:c.chartArea.width};
     }));
     let axes=await axisInfo();
     assert.ok(axes.every(c=>new Set(c.ids).size===3),'each ticker gets a separate axis on all charts');
@@ -445,6 +448,8 @@ async function ui() {
     assert.deepEqual(calls.slice(beforeBulk).map(u=>u.searchParams.get('tickers').split(',').length),[100,1]);
     assert.equal((await charts())[0].count,101);
     axes=await axisInfo();
+    assert.ok(axes.every(c=>c.positions.every(position=>position==='right')),'all independent Y axes are on the right');
+    assert.equal(await page.evaluate(()=>Chart.getChart(document.getElementById('rc-chart-correlation')).scales.y.position),'right','correlation Y axis is on the right');
     assert.ok(axes.every(c=>new Set(c.ids).size===101 && c.visibleAxes===101 && c.width>100),'many tickers keep separate scales without collapsing the plot');
     assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('jcap.rolling-analysis.settings.v1')).selected.length),101);
     assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('rollingChange')).selected[0]),'OTHER US Equity');
@@ -464,6 +469,15 @@ async function ui() {
     await analyze();
     assert.equal(calls.at(-1).searchParams.get('from'),shifted(shifted(new Date().toISOString().slice(0,10),'18m'),'1y'),'blank calendars use 18-month display plus lookback');
     assert.equal(await page.inputValue('#rc-from'),'','analyzing blank dates keeps calendars blank');
+    gaps = true;
+    await page.click('#rc-clear'); await paste('AAPL US Equity\nSPX Index'); await analyze();
+    const filled = await page.evaluate(()=>['price','first','second','correlation'].map(id=>{
+      const chart=Chart.getChart(document.getElementById('rc-chart-'+id)), index=chart.data.labels.indexOf('2026-09-15');
+      const data=chart.data.datasets[id==='correlation'?0:1].data;
+      return {index,previous:data[index-1],current:data[index],position:chart.scales.y.position};
+    }));
+    assert.ok(filled.every(c=>c.index>0 && c.current!==null && c.current===c.previous),'all four charts carry the last value across a missing closing date');
+    assert.ok(filled.every(c=>c.position==='right'),'all four charts put Y axes on the right');
     assert.deepEqual(unexpected,[]); assert.deepEqual(pageErrors,[]);
     assert.deepEqual([...served].sort(),[...allowed].sort());
     assert.ok(calls.every(url=>url.searchParams.get('predecessor')==='1'));
