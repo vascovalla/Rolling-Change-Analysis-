@@ -364,6 +364,7 @@
         return { label: ticker, yAxisID: separate && i ? 'y' + i : 'y', _raw: forwardFill(labels, raw), data: forwardFill(labels, map), borderColor: colors[i % colors.length], borderDash: i < colors.length ? [] : [6, 3 + Math.floor(i / colors.length)], borderWidth: 1.7, pointRadius: 0, pointHitRadius: 7, spanGaps: false };
       });
       const suffix = panel ? (mode === 'pct' ? '%' : '') : (scale === 'pct' ? '%' : scale === 'zscore' ? ' SD' : '');
+      const showZeroBaseline = suffix === '%' || suffix === ' SD';
       const priceAxis = {raw:'Price',pct:'% Change',zscore:'Z-score'}[scale];
       const unit = panel ? (suffix ? '% Change' : 'Change') : priceAxis;
       const yAxes = {};
@@ -376,10 +377,10 @@
           title: { display: true, text: separate ? [selected[i], unit] : unit, color, font: { size: 10 }, padding: 4 },
           ticks: { color, maxTicksLimit: 6, padding: 6, font: { size: 11 }, callback: v => Number(v).toLocaleString(undefined, { maximumFractionDigits: 2, notation: Math.abs(v) >= 10000 ? 'compact' : 'standard' }) + suffix },
           grid: {
-            color: context => suffix === '%' && context.tick?.value === 0 ? 'transparent' : grid,
+            color: context => showZeroBaseline && context.tick?.value === 0 ? 'transparent' : grid,
             lineWidth: 1,
             drawOnChartArea: i === 0 } };
-        if (suffix === '%') {
+        if (showZeroBaseline) {
           // Symmetric bounds put zero at the same pixel on independent scales.
           let peak = 0;
           for (const dataset of datasets) {
@@ -398,7 +399,7 @@
       }
 
       charts.push(new Chart($('chart-' + id), { type: 'line', data: { labels, datasets },
-        plugins: suffix === '%' ? [zeroBaseline] : [], options: {
+        plugins: showZeroBaseline ? [zeroBaseline] : [], options: {
         responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: 'index', intersect: false },
         plugins: { legend: { onClick: (_event, item, legend) => {
           const chart = legend.chart;

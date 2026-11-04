@@ -332,6 +332,8 @@ async function ui() {
     await legendToggle();
     assert.ok((await zeroAlignment()).every(c=>c.pixels.every(y=>Math.abs(y-c.middle)<0.01)),'zero alignment survives hiding a line');
     await legendToggle();
+    await page.click('[data-rc-price-scale=zscore]');
+    assert.ok((await zeroAlignment()).every(c=>c.strongZero && c.pixels.every(y=>Math.abs(y-c.middle)<0.01)),'Z-score axes share the dotted zero baseline');
     await page.click('[data-rc-price-scale=raw]');
     assert.ok(axes[0].ranges[1].max<axes[0].ranges[0].min,'small-price ticker has its own scale');
     assert.ok(axes[0].ranges[2].min>axes[0].ranges[0].max,'large-price ticker has its own scale');
