@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { shifted, rolling, rollingCorrelation } = require('../static/rolling-change.js');
+const { shifted, rolling, rollingCorrelation, correlationSummary } = require('../static/rolling-change.js');
 
 test('custom calendar periods use the prior available close and month-end clamping', () => {
   assert.equal(shifted('2026-03-31', '5d'), '2026-03-26');
@@ -43,4 +43,37 @@ test('long constant-return histories remain undefined despite floating-point rou
   const constant = prices(Array(1000).fill(.01));
   const varying = prices(Array.from({length:1000},(_,i)=>(i%3)*.01));
   assert.ok(rollingCorrelation(constant,varying,60).every(row=>row.value===null));
+});
+
+test('correlation summary ranks actual dated readings within the selected history', () => {
+  const left = prices(Array.from({length:220},(_,i)=>(i%7-2)*.003));
+  const right = prices(Array.from({length:220},(_,i)=>(i%11-4)*.002));
+  const from=left[150].date, to=left[200].date;
+  const result=correlationSummary(left,right,from,to);
+  assert.deepEqual(result.map(p=>p.days),[21,63,126]);
+  for (const period of result) {
+    const expected=rollingCorrelation(left,right,period.days).filter(r=>r.date>=from && r.date<=to);
+    const sample=expected.filter(r=>r.value!==null), latest=expected.at(-1);
+    const ranked=v=>Number(v.toFixed(12));
+    const less=sample.filter(r=>ranked(r.value)<ranked(latest.value)).length;
+    const equal=sample.filter(r=>ranked(r.value)===ranked(latest.value)).length;
+    assert.equal(period.latest,latest.value);
+    assert.equal(period.date,to);
+    assert.equal(period.count,sample.length);
+    assert.equal(period.sampleFrom,sample[0].date);
+    assert.equal(period.sampleTo,sample.at(-1).date);
+    assert.equal(period.percentile,100*(less+(equal-1)/2)/(sample.length-1));
+  }
+  assert.deepEqual(correlationSummary(left.slice(0,201),right.slice(0,201),from,to),result,'future data does not affect summary');
+  const single=correlationSummary(left,right,to,to)[0];
+  assert.equal(single.percentile,null,'one reading cannot establish a percentile');
+  assert.equal(single.count,1);
+  assert.ok(correlationSummary(left,prices(Array(220).fill(0)),from,to).every(p=>p.latest===null && p.percentile===null && p.count===0),'constant-return windows remain undefined');
+  assert.ok(correlationSummary([],right,from,to).every(p=>p.date===null && p.sampleFrom===null),'empty pairs have no invented as-of date');
+});
+
+test('identical perfect correlations tie despite floating-point rounding', () => {
+  const left=prices(Array.from({length:300},(_,i)=>(i%7-2)*.003));
+  const right=left.map(row=>({...row,value:row.value*.01}));
+  assert.ok(correlationSummary(left,right,left[150].date,left.at(-1).date).every(period=>period.percentile===50));
 });

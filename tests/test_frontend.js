@@ -221,7 +221,7 @@ async function ui() {
     assert.match(await page.textContent('#rc-status'),/Saved prices loaded/);
     assert.equal(calls[0].pathname,'/api/history');
     assert.equal(calls[0].searchParams.get('predecessor'),'1');
-    assert.equal(calls[0].searchParams.get('from'),'2025-01-01');
+    assert.equal(calls[0].searchParams.get('from'),'2024-12-16');
     assert.equal(calls[0].searchParams.get('range'),'1');
     assert.equal(calls[0].searchParams.get('to'),'2026-10-26');
     let info = await charts(); assert.ok(info.every(c=>c.count===3));
@@ -262,6 +262,29 @@ async function ui() {
     });
     let correlation=await correlationInfo();
     assert.equal(correlation.count,3,'three selected tickers automatically produce all three pairs');
+    assert.equal(await page.locator('.rc-correlation-table').count(),2,'current correlations and percentiles have separate tables');
+    assert.equal(await page.locator('.rc-correlation-table tbody tr').count(),6,'both tables include every pair');
+    assert.deepEqual(await page.locator('.rc-correlation-table').first().locator('thead th').allTextContents(),['Ticker','Ticker 2','1M','3M','6M']);
+    assert.ok((await page.locator('.rc-correlation-table').first().locator('tbody tr').first().locator('td').allTextContents()).slice(2).every(v=>Number(v)===1),'fixed horizon correlations show current values');
+    assert.ok((await page.locator('.rc-correlation-table').last().locator('tbody tr').first().locator('td').allTextContents()).slice(2).every(v=>v==='50'),'identical correlations rank at the median rather than numerical noise');
+    assert.match(await page.locator('.rc-correlation-history').textContent(),/Percentile history: \d{4}-\d{2}-\d{2} to \d{4}-\d{2}-\d{2}/);
+    assert.match(await page.locator('.rc-correlation-table').last().locator('tbody td').nth(2).getAttribute('title'),/valid daily correlations/);
+    const correlationLayout=await page.evaluate(()=>{
+      const chart=document.querySelector('.rc-correlation-chart').getBoundingClientRect(), table=document.getElementById('rc-correlation-summary').getBoundingClientRect();
+      return {beside:table.left>=chart.right,top:Math.abs(chart.top-table.top)};
+    });
+    assert.ok(correlationLayout.beside && correlationLayout.top<1,'tables sit to the right of the correlation chart');
+    if (process.env.RC_PREVIEW_DIR) {
+      fs.mkdirSync(process.env.RC_PREVIEW_DIR,{recursive:true});
+      await page.locator('.rc-correlation-row').screenshot({path:path.join(process.env.RC_PREVIEW_DIR,'correlation-tables-desktop.png')});
+      await page.locator('.rc-change-summary').screenshot({path:path.join(process.env.RC_PREVIEW_DIR,'compact-change-summary.png')});
+    }
+    await page.setViewportSize({width:390,height:844});
+    assert.equal(await page.evaluate(()=>{
+      const chart=document.querySelector('.rc-correlation-chart').getBoundingClientRect(), table=document.getElementById('rc-correlation-summary').getBoundingClientRect();
+      return table.top>=chart.bottom && document.documentElement.scrollWidth<=innerWidth;
+    }),true,'mobile stacks the summary below the chart without page overflow');
+    await page.setViewportSize({width:1440,height:1100});
     assert.equal(await page.locator('#rc-correlation-add').count(),0,'manual series controls are removed');
     assert.equal(await page.locator('.rc-correlation-series').count(),0);
     assert.equal(correlation.min,-1); assert.equal(correlation.max,1);
@@ -469,7 +492,7 @@ async function ui() {
     assert.equal(await page.locator('[data-rc-range].active').count(),0,'clear dates removes preset selection');
     assert.equal(calls.length,beforeClearDates,'clear dates does not fetch');
     await analyze();
-    assert.equal(calls.at(-1).searchParams.get('from'),shifted(shifted(new Date().toISOString().slice(0,10),'18m'),'1y'),'blank calendars use 18-month display plus lookback');
+    assert.equal(calls.at(-1).searchParams.get('from'),new Date(Date.parse(shifted(new Date().toISOString().slice(0,10),'18m'))-381*86400000).toISOString().slice(0,10),'blank calendars use 18-month display plus lookback');
     assert.equal(await page.inputValue('#rc-from'),'','analyzing blank dates keeps calendars blank');
     gaps = true;
     await page.click('#rc-clear'); await paste('AAPL US Equity\nSPX Index'); await analyze();

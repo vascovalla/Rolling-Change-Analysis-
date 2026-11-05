@@ -95,3 +95,28 @@ button:disabled { cursor:wait; opacity:.55; }
 .rc-custom-period input, #rc-correlation-count { width:76px; }
 .rc-correlation-controls { margin:0; gap:10px; }
 [hidden] { display:none !important; }
+
+/* Fixed-horizon correlation readings beside the adjustable chart. */
+.rc-correlation-row { display:flex; align-items:flex-start; gap:16px; }
+.rc-correlation-chart { flex:0 0 60%; min-width:0; }
+#rc-correlation-summary { flex:1; min-width:0; padding:12px; }
+#rc-correlation-summary h3 { margin-bottom:6px; }
+#rc-correlation-summary .rc-hint { font-size:10px; line-height:1.4; margin:6px 0; }
+.rc-table-scroll { overflow-x:auto; max-height:260px; overflow-y:auto; }
+.rc-correlation-table { width:100%; border-collapse:collapse; font-size:10px; }
+.rc-correlation-table caption { text-align:left; font-size:11px; font-weight:600; padding:8px 0 5px; }
+.rc-correlation-table th, .rc-correlation-table td { border-bottom:1px solid var(--border); padding:5px 4px; text-align:right; }
+.rc-correlation-table th:nth-child(-n+2), .rc-correlation-table td:nth-child(-n+2) { text-align:left; overflow-wrap:anywhere; }
+.rc-correlation-table th { color:var(--muted); font-weight:400; }
+.rc-change-summary { padding:12px; }
+.rc-change-summary h3 { margin-bottom:10px; }
+#rc-summary-tables { gap:12px; grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr)); }
+.rc-summary-card h4 { font-size:11px; margin-bottom:2px; }
+.rc-summary-card p { font-size:10px; margin-bottom:4px; }
+#pane-rollingchange .rc-summary-table { font-size:11px; }
+#pane-rollingchange .rc-summary-table th, #pane-rollingchange .rc-summary-table td { padding:4px 6px; }
+@media(min-width:1100px) { .rc-change-summary { width:60%; margin-inline:auto; } }
+@media(max-width:1099px) {
+  .rc-correlation-row { display:block; }
+  .rc-correlation-chart, #rc-correlation-summary { width:100%; }
+}

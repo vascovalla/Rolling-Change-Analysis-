@@ -169,8 +169,20 @@
       return {date:row.date, value};
     });
   }
+  function correlationSummary(left, right, from, to) {
+    return [21,63,126].map(days => {
+      const rows = rollingCorrelation(left, right, days).filter(row => row.date >= from && row.date <= to);
+      const last = rows.at(-1), sample = rows.filter(row => row.value !== null);
+      const latest = last?.value ?? null;
+      // Treat floating-point noise as ties rather than ranking identical correlations.
+      const ranked = value => value === null ? null : Number(value.toFixed(12));
+      return { days, date:last?.date || null, latest,
+        percentile:percentile(ranked(latest), sample.map(row => ranked(row.value))), count:sample.length,
+        sampleFrom:sample[0]?.date || null, sampleTo:sample.at(-1)?.date || null };
+    });
+  }
   // Export pure calculations for deterministic tests without a browser or live feed.
-  if (typeof module !== 'undefined' && module.exports) module.exports = { canonical, shifted, normalize, rolling, percentile, summary, priceOverlay, rollingCorrelation, percentileColor, forwardFill };
+  if (typeof module !== 'undefined' && module.exports) module.exports = { canonical, shifted, normalize, rolling, percentile, summary, priceOverlay, rollingCorrelation, percentileColor, forwardFill, correlationSummary };
   if (!root.document) return;
   const $ = id => document.getElementById('rc-' + id);
   let selected = [], history = {}, charts = [], initialized = false, matches = [], active = -1, generation = 0, controller, range = '18m';
@@ -235,6 +247,7 @@
   function invalidate() {
     generation++; if (controller) controller.abort();
     $('summary-tables').replaceChildren();
+    $('correlation-summary').replaceChildren();
     $('price-note').textContent = '';
     history = {}; destroy(); $('results').classList.add('rc-results-empty'); updateTitles(); $('run').disabled = false; $('cancel').hidden = true;
     $('status').textContent = selected.length ? 'Ready. Select Analyze to use saved prices and fill missing dates.' : 'Select tickers to view rolling change analysis';
@@ -314,12 +327,12 @@
     for (const ticker of selected) {
       const result = summary(history[ticker] || [], from, to, mode);
       const card = text('section', '', 'rc-summary-card');
-      card.append(text('h4', ticker + ' · PRICE'));
+      card.append(text('h4', ticker));
       card.append(text('p', result.date ? 'As of ' + result.date : 'No prices in selected range', 'rc-hint'));
       const table = document.createElement('table'); table.className = 'rc-summary-table';
       table.setAttribute('aria-label', ticker + ' rolling price change summary');
       const head = table.createTHead().insertRow();
-      ['ROLL', mode === 'pct' ? 'LATEST (%)' : 'LATEST (UNITS)', 'PCTL'].forEach(label => { const th = text('th', label); th.scope = 'col'; head.append(th); });
+      ['ROLL', mode === 'pct' ? 'LATEST (%)' : 'LATEST', 'PCTL'].forEach(label => { const th = text('th', label); th.scope = 'col'; head.append(th); });
       const body = table.createTBody();
       for (const period of result.periods) {
         const tr = body.insertRow(); const th = text('th', period.label); th.scope = 'row'; tr.append(th);
@@ -334,6 +347,48 @@
       }
       card.append(table); container.append(card);
     }
+  }
+  function drawCorrelationSummary(from, to) {
+    const container = $('correlation-summary'); container.replaceChildren();
+    container.append(text('h3', 'Correlation summary'));
+    container.append(text('p', '1M / 3M / 6M = 21 / 63 / 126 shared trading days.', 'rc-hint'));
+    const pairs = [];
+    for (let i=0; i<selected.length; i++) {
+      for (let j=i+1; j<selected.length; j++) {
+        pairs.push({left:selected[i], right:selected[j], periods:correlationSummary(history[selected[i]] || [], history[selected[j]] || [], from, to)});
+      }
+    }
+    if (!pairs.length) {
+      container.append(text('p', 'Select at least two tickers.', 'rc-hint')); return;
+    }
+    for (const ranked of [false,true]) {
+      const table = document.createElement('table'); table.className = 'rc-correlation-table';
+      table.setAttribute('aria-label', ranked ? 'Correlation historical percentiles' : 'Latest correlations');
+      const caption = table.createCaption(); caption.textContent = ranked ? 'Historical percentile' : 'Current correlation';
+      const head = table.createTHead().insertRow();
+      ['Ticker','Ticker 2','1M','3M','6M'].forEach(label => { const th=text('th',label); th.scope='col'; head.append(th); });
+      const body=table.createTBody();
+      for (const pair of pairs) {
+        const row=body.insertRow();
+        row.append(text('td',pair.left),text('td',pair.right));
+        for (const period of pair.periods) {
+          const value = ranked ? period.percentile : period.latest;
+          const cell=text('td',value===null ? '—' : ranked ? String(Math.round(value)) : value.toFixed(2));
+          cell.title = 'As of '+(period.date || '—')+'; '+period.days+' shared trading days. '+
+            (period.count ? 'Percentile history: '+period.sampleFrom+' to '+period.sampleTo+'; '+period.count+' valid daily correlations.' : 'Insufficient shared history or constant returns.')+
+            ' Percentiles use average ranks for ties; at least two readings are required.';
+          if (ranked) { cell.style.backgroundColor=percentileColor(value); cell.style.color=percentileTextColor(value); }
+          row.append(cell);
+        }
+      }
+      const scroll=text('div','','rc-table-scroll'); scroll.append(table); container.append(scroll);
+    }
+    const dates=pairs.map(pair=>pair.periods[0].date).filter(Boolean).sort();
+    const samples=pairs.flatMap(pair=>pair.periods).filter(period=>period.count);
+    const sampleDates=samples.flatMap(period=>[period.sampleFrom,period.sampleTo]).sort();
+    const dateLabel=dates.length ? (dates[0]===dates.at(-1) ? dates[0] : dates[0]+' to '+dates.at(-1)) : '—';
+    const historyLabel=sampleDates.length ? sampleDates[0]+' to '+sampleDates.at(-1) : 'No valid readings';
+    container.append(text('p','As of '+dateLabel+'. Percentile history: '+historyLabel+'. Selected range: '+from+' to '+to+'. Hover a value for its exact sample dates and count.', 'rc-hint rc-correlation-history'));
   }
   function draw() {
     if (!validSettings()) return;
@@ -426,6 +481,7 @@
     });
     drawCorrelation(labels, muted, grid);
     drawSummary(from, to, mode);
+    drawCorrelationSummary(from, to);
   }
   function drawCorrelation(labels, muted, grid) {
     const period = correlationPeriod(), datasets = [];
@@ -462,7 +518,7 @@
     const to = emptyDates ? today : $('to').value;
     if (!selected.length) { $('status').textContent = 'Add at least one ticker.'; return; }
     if (!isoDate(from) || !isoDate(to) || from > to || to > today) { $('status').textContent = 'Choose a valid date range ending today or earlier.'; return; }
-    const correlationLookback = new Date(+isoDate(from) - (correlationPeriod()+1)*3*86400000).toISOString().slice(0,10);
+    const correlationLookback = new Date(+isoDate(from) - (Math.max(correlationPeriod(),126)+1)*3*86400000).toISOString().slice(0,10);
     const earliest = [shifted(from, periodValue('first')), shifted(from, periodValue('second')), shifted(from, '1y'), ...(selected.length > 1 ? [correlationLookback] : [])].sort()[0];
     if ((+isoDate(to) - +isoDate(earliest)) / 86400000 > 4000) {
       $('status').textContent = 'This range plus its lookback exceeds 4,000 calendar days.'; return;
