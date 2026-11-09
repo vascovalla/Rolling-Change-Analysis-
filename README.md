@@ -47,6 +47,14 @@ Use the controls beside the Price chart: **Price**, **% Change**, **Z-score**. O
 
 Z-score uses the trailing 60 actual closes, including the current close, and population standard deviation: `(price - mean) / SD`. It never uses future prices. Fewer than 60 observations or zero SD produce gaps. Chart labels omit explanatory notes and axis IDs. Tooltips show only the ticker and plotted value. Scale changes use loaded prices, with no extra provider request. Rolling-change charts and summary calculations remain independent; their default mode is percentage change.
 
+## Windows hosting recovery
+
+Run `powershell -NoProfile -ExecutionPolicy Bypass -File tools/install_hosting.ps1` to install the dedicated `JCAP-RollingAnalysis-Hosting` Windows task. It starts at sign-in, checks the app every 15 seconds, and has a repeating one-minute trigger to recover the watchdog itself. The task uses the current user's interactive session: the PC must be powered on and that user signed in. Its runtime is unlimited, battery transitions do not stop it, and overlapping instances are ignored.
+
+The watchdog restores a missing app on port 8798 and restarts only the verified Rolling Analysis process after four consecutive failed HTTP checks. New processes get 90 seconds to connect to the database. Database health is logged separately instead of causing repeated app restarts. A missing Rolling Analysis tunnel is recreated through the existing ngrok agent API; the shared agent remains managed by the existing master watchdog. Other dashboards are left untouched.
+
+`logs/hosting/watchdog.log` records timestamped starts, detected exits, recoveries and five-minute heartbeats. Each app start gets separate stdout/stderr logs so previous evidence is retained. Log writes are best effort, so a transient file lock does not stop recovery. Logs are excluded from Git. Run `powershell -NoProfile -ExecutionPolicy Bypass -File tests/test_hosting_watchdog.ps1` for isolated tests that do not change live services.
+
 ## Calculations
 
 Both rolling-period dropdowns include **Custom…**. Enter a positive whole number and choose Days, Weeks, Months or Years; for example, 5 Days compares each close with the last available close on or before five calendar days earlier. Custom periods are limited to 2,000 calendar days (using conservative limits for months/years); the total request including lookback remains limited to 4,000 days. Period controls are saved in this browser. Select Analyze after changing a period to load any additional history.
