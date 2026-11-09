@@ -39,9 +39,6 @@ button:disabled { cursor:wait; opacity:.55; }
 .rc-chip { border:1px solid var(--border); border-radius:16px; padding:5px 10px; background:var(--bg); color:var(--text); cursor:pointer; font-size:12px; }
 .rc-hint, #rc-status { color:var(--muted); font-size:12px; line-height:1.6; }
 .rc-chart-card { margin-top:22px; padding:18px; border:1px solid var(--border); border-radius:6px; background:var(--card, var(--bg)); }
-@media(min-width:1100px) {
-  #rc-results > div.rc-chart-card { width:60%; margin-inline:auto; }
-}
 .rc-chart-card h3 { font-size:13px; font-weight:600; margin:0 0 14px; color:var(--text); }
 .rc-chart-body { height:280px; position:relative; }
 @media(max-width:650px) { #pane-rollingchange { padding:12px; } .rc-search { width:100%; flex-basis:100%; } .rc-search-box { flex:1; width:auto; } #rc-search { min-width:0; } .rc-divider { display:none; } .rc-chart-body { height:240px; } }
