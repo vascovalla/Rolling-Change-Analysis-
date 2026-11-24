@@ -39,7 +39,7 @@ Preset views always request five years of prices ending today, plus calculation 
 
 **Summary percentile history** selects 1Y, 2Y or 5Y, independently of the chart period. It updates both rolling-change and correlation percentile tables from loaded prices, without changing chart objects or fetching data. Samples end at the loaded end date and cannot begin before the requested data range. Calculation warm-up prices are excluded from percentile samples. Labels show the requested sample dates and actual available closes; each cell retains its valid observation count. Sparse or newly listed assets can have shorter samples.
 
-**Axes: Separate / Same** applies to the price chart and both rolling charts. Separate is the default and gives each ticker an independent Y-scale, with axis colours matching the lines. Same puts all tickers on a shared scale. The choice is saved in this browser and changing it uses loaded prices. Every independent axis is on the right, with its ticker name and metric matching the line colour. Clicking a legend ticker hides or restores that line and its independent axis. Wider selections scroll within the chart so axes do not squeeze the plot or widen the page. Same returns to one shared axis.
+**Axes: Separate / Same** applies to the price chart and both rolling charts. Separate is the default and gives each ticker an independent Y-scale, with axis colours matching the lines. Same puts all tickers on a shared scale. The choice is saved in this browser and changing it uses loaded prices. Every independent axis is on the right. Its horizontal name contains only the ticker and matches the line colour. Empty series do not show a placeholder 0–1 axis; the Price note names missing series and indicates loading or retry status. Clicking a legend ticker hides or restores that line and its independent axis. Wider selections scroll within the chart so axes do not squeeze the plot or widen the page. Same returns to one shared axis.
 
 ## Price overlay scale
 
@@ -49,7 +49,7 @@ Use the controls beside the Price chart: **Price**, **% Change**, **Z-score**. O
 
 % Change uses the earliest shared actual closing date with positive baseline prices inside the displayed range. Both a $1,000-to-$1,100 move and a $10-to-$11 move become 0%-to-10%. Points before the shared start stay gaps. Instruments without a positive starting price remain gaps; if the available instruments have no common start, the chart explains why normalization is unavailable.
 
-Z-score uses the trailing 60 actual closes, including the current close, and population standard deviation: `(price - mean) / SD`. It never uses future prices. Fewer than 60 observations or zero SD produce gaps. Chart labels omit explanatory notes and axis IDs. Tooltips show only the ticker and plotted value. Scale changes use loaded prices, with no extra provider request. Rolling-change charts and summary calculations remain independent; their default mode is percentage change.
+Z-score uses the trailing 60 actual closes, including the current close, and population standard deviation: `(price - mean) / SD`. It never uses future prices. Fewer than 60 observations or zero SD produce gaps. Chart labels omit explanatory notes and axis IDs. Tooltips show only the ticker and plotted value. Axis names remain ticker-only across all scale modes. Scale changes use loaded prices, with no extra provider request. Rolling-change charts and summary calculations remain independent; their default mode is percentage change.
 
 ## Windows hosting recovery
 
@@ -119,7 +119,7 @@ Percentage charts use symmetric independent scale bounds so every 0% aligns at t
 
 ## Drawdown
 
-The bottom chart includes every selected asset on a common right-hand percentage axis. At each actual close, drawdown is `(close / highest close since chart start - 1) * 100`. The running high resets at the chart start and does not use calculation warm-up data. A new high is 0%; zero is -100% after a positive high; negative prices can be below -100%. Until a positive high exists, drawdown is undefined. Missing dates carry the last plotted drawdown forward. Clicking a legend ticker hides or shows it.
+The compact Drawdown subchart sits directly below Price inside the same card. It includes every selected asset on a common right-hand percentage axis. The two plots share their date positions and horizontal scroll position. Clicking a Price legend ticker hides or shows that asset in both plots. At each actual close, drawdown is `(close / highest close since chart start - 1) * 100`. The running high resets at the chart start and does not use calculation warm-up data. A new high is 0%; zero is -100% after a positive high; negative prices can be below -100%. Until a positive high exists, drawdown is undefined. Missing dates carry the last plotted drawdown forward. The Price legend controls its visibility.
 
 ## Reuse the date picker
 

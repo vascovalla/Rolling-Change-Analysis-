@@ -210,6 +210,27 @@
     ctx.lineCap = 'round'; ctx.setLineDash([1, 5]);
     ctx.moveTo(chartArea.left, y); ctx.lineTo(chartArea.right, y); ctx.stroke(); ctx.restore();
   }};
+  const horizontalAxisNames = {id:'rcHorizontalAxisNames',afterDraw(chart) {
+    const rail=chart.scales.xNames;
+    if (!rail) return;
+    const ctx=chart.ctx; ctx.save(); ctx.font='10px Arial'; ctx.textAlign='center'; ctx.textBaseline='middle';
+    for (const axis of Object.values(chart.scales)) {
+      if (axis.axis!=='y' || !axis.options.display || !axis.options.title.text) continue;
+      ctx.fillStyle=axis.options.ticks.color;
+      ctx.fillText(axis.options.title.text,(axis.left+axis.right)/2,(rail.top+rail.bottom)/2);
+    }
+    ctx.restore();
+  }};
+  function axisNameWidth(ticker) {
+    const ctx=$('chart-price').getContext('2d'); ctx.save(); ctx.font='10px Arial';
+    const width=Math.max(85,ctx.measureText(ticker).width+18); ctx.restore(); return width;
+  }
+  function updatePriceNote() {
+    const chart=Chart.getChart($('chart-price'));
+    const missing=chart ? chart.data.datasets.filter(dataset=>!dataset.data.some(Number.isFinite)).map(dataset=>dataset.label) : [];
+    $('price-note').textContent=[$('price-note').dataset.warning || '', missing.length ?
+      'No chart values for '+missing.join(', ')+'. '+($('run').disabled ? 'Loading prices…' : 'Select Analyze to retry, or choose a wider date range.') : ''].filter(Boolean).join(' ');
+  }
   const SETTINGS_KEY = 'jcap.rolling-analysis.settings.v1';
   let priceScaleChoice = null, changeMode = 'pct';
   const priceScale = () => priceScaleChoice || (selected.length > 1 ? 'pct' : 'raw');
@@ -263,7 +284,7 @@
     $('summary-tables').replaceChildren();
     $('correlation-summary').replaceChildren();
     $('summary-range-note').textContent = '';
-    $('price-note').textContent = '';
+    $('price-note').textContent = ''; $('price-note').dataset.warning = '';
     history = {}; loadedRange = null; reusableRange = null; destroy(); $('results').classList.add('rc-results-empty'); updateTitles(); $('run').disabled = false; $('cancel').hidden = true;
     $('status').textContent = selected.length ? 'Ready. Select Analyze to use saved prices and fill missing dates.' : 'Select tickers to view rolling change analysis';
   }
@@ -414,14 +435,15 @@
     drawCorrelationSummary(sample.from,sample.to);
   }
   function drawDrawdown(labels, from, to, muted, grid) {
+    $('chart-drawdown').parentElement.style.minWidth=$('chart-price').parentElement.style.minWidth;
     const datasets = selected.map((ticker,index)=>({label:ticker,
       data:forwardFill(labels,new Map(drawdown(history[ticker] || [],from,to).map(row=>[row.date,row.value]))),
       borderColor:colors[index%colors.length],borderDash:index<colors.length?[]:[6,3+Math.floor(index/colors.length)],
       borderWidth:1.7,pointRadius:0,pointHitRadius:7,spanGaps:false}));
     charts.push(new Chart($('chart-drawdown'),{type:'line',data:{labels,datasets},plugins:[zeroBaseline],options:{
       responsive:true,maintainAspectRatio:false,animation:false,interaction:{mode:'index',intersect:false},
-      plugins:{legend:{labels:{color:muted,usePointStyle:true,pointStyle:'line',boxWidth:22}},tooltip:{callbacks:{label:context=>context.dataset.label+': '+Number(context.parsed.y).toFixed(2)+'%'}}},
-      scales:{x:{ticks:{color:muted,maxTicksLimit:7,maxRotation:0},grid:{display:false}},y:{position:'right',max:0,title:{display:true,text:'Drawdown (%)',color:muted},ticks:{color:muted,callback:value=>value+'%'},grid:{color:context=>context.tick?.value===0?'transparent':grid}}}
+      plugins:{legend:{display:false},tooltip:{callbacks:{label:context=>context.dataset.label+': '+Number(context.parsed.y).toFixed(2)+'%'}}},
+      scales:{x:{ticks:{align:'inner',padding:0,color:muted,maxTicksLimit:7,maxRotation:0},grid:{display:false}},y:{position:'right',max:0,afterFit:axis=>{const price=Chart.getChart($('chart-price'));if(price) axis.width=Math.max(axis.width,price.width-price.chartArea.right);},title:{display:false},ticks:{color:muted,callback:value=>value+'%'},grid:{color:context=>context.tick?.value===0?'transparent':grid}}}
     }}));
   }
   function draw() {
@@ -435,7 +457,7 @@
     const separate = $('axes').value === 'separate' && selected.length > 1;
     const overlay = priceOverlay(Object.fromEntries(selected.map(t => [t, history[t] || []])), scale, scale === 'pct' ? from : '', to);
     syncChartControls();
-    $('price-note').textContent = overlay.warning || '';
+    $('price-note').dataset.warning = overlay.warning || '';
     updateTitles();
     const labels = [...new Set(Object.values(history).flatMap(rows => rows.filter(r => r.date >= from && r.date <= to).map(r => r.date)))].sort();
     const muted = getComputedStyle(document.documentElement).getPropertyValue('--muted').trim();
@@ -443,7 +465,7 @@
     $('axes-note').textContent = '';
     ['price', 'first', 'second'].forEach((id, panel) => {
       const plot = $('chart-' + id).parentElement;
-      plot.style.minWidth = separate ? (480 + selected.length * 85) + 'px' : '0';
+      plot.style.minWidth = separate ? (480 + selected.reduce((sum,ticker)=>sum+axisNameWidth(ticker),0)) + 'px' : '0';
       plot.parentElement.scrollLeft = 0;
       const datasets = selected.map((ticker, i) => {
         const rows = panel ? (history[ticker] || []) : overlay.series[ticker];
@@ -454,21 +476,21 @@
       });
       const suffix = panel ? (mode === 'pct' ? '%' : '') : (scale === 'pct' ? '%' : scale === 'zscore' ? ' SD' : '');
       const showZeroBaseline = suffix === '%' || suffix === ' SD';
-      const priceAxis = {raw:'Price',pct:'% Change',zscore:'Z-score'}[scale];
-      const unit = panel ? (suffix ? '% Change' : 'Change') : priceAxis;
+      const hasValues = datasets.map(dataset=>dataset.data.some(Number.isFinite));
       const yAxes = {};
       const axisCount = separate ? selected.length : 1;
       for (let i = 0; i < axisCount; i++) {
         const key = i ? 'y' + i : 'y';
         const color = separate ? colors[i % colors.length] : muted;
         yAxes[key] = { type: 'linear', position: 'right',
-          display: true,
-          title: { display: true, text: separate ? [selected[i], unit] : unit, color, font: { size: 10 }, padding: 4 },
+          display: separate ? hasValues[i] : hasValues.some(Boolean),
+          title: { display: false, text: separate || selected.length===1 ? selected[i] : '' },
+          afterFit: axis=>{ if (!axis.options.display) return; axis.ctx.save(); axis.ctx.font='10px Arial'; axis.width=Math.max(axis.width,axis.ctx.measureText(axis.options.title.text).width+12); axis.ctx.restore(); },
           ticks: { color, maxTicksLimit: 6, padding: 6, font: { size: 11 }, callback: v => Number(v).toLocaleString(undefined, { maximumFractionDigits: 2, notation: Math.abs(v) >= 10000 ? 'compact' : 'standard' }) + suffix },
           grid: {
             color: context => showZeroBaseline && context.tick?.value === 0 ? 'transparent' : grid,
             lineWidth: 1,
-            drawOnChartArea: i === 0 } };
+            drawOnChartArea: i === (separate ? hasValues.findIndex(Boolean) : 0) } };
         if (showZeroBaseline) {
           // Symmetric bounds put zero at the same pixel on independent scales.
           let peak = 0;
@@ -488,34 +510,39 @@
       }
 
       charts.push(new Chart($('chart-' + id), { type: 'line', data: { labels, datasets },
-        plugins: showZeroBaseline ? [zeroBaseline] : [], options: {
+        plugins: showZeroBaseline ? [horizontalAxisNames,zeroBaseline] : [horizontalAxisNames], options: {
         responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: 'index', intersect: false },
         plugins: { legend: { onClick: (_event, item, legend) => {
           const chart = legend.chart;
           const index = item.datasetIndex;
           chart.setDatasetVisibility(index, !chart.isDatasetVisible(index));
-          const visible = chart.data.datasets.map((_, i) => i).filter(i => chart.isDatasetVisible(i));
+          const visible = chart.data.datasets.map((_, i) => i).filter(i => chart.isDatasetVisible(i) && chart.data.datasets[i].data.some(Number.isFinite));
           if (separate) {
             chart.data.datasets.forEach((dataset, i) => {
               const axis = chart.options.scales[dataset.yAxisID];
-              axis.display = chart.isDatasetVisible(i);
+              axis.display = chart.isDatasetVisible(i) && dataset.data.some(Number.isFinite);
               axis.grid.drawOnChartArea = i === visible[0];
             });
-            plot.style.minWidth = (480 + visible.length * 85) + 'px';
-          } else { chart.options.scales.y.display = visible.length > 0; }
+            plot.style.minWidth = (480 + visible.reduce((sum,index)=>sum+axisNameWidth(selected[index]),0)) + 'px';
+          } else { chart.options.scales.y.display = visible.some(i=>chart.data.datasets[i].data.some(Number.isFinite)); }
           chart.resize(); chart.update('none');
+          if (id==='price') {
+            const dd=Chart.getChart($('chart-drawdown'));
+            if (dd) { dd.setDatasetVisibility(index,chart.isDatasetVisible(index)); $('chart-drawdown').parentElement.style.minWidth=plot.style.minWidth; dd.resize(); dd.update('none'); }
+          }
         }, labels: { color: muted, usePointStyle: true, pointStyle: 'line', boxWidth: 22, padding: 18, font: { size: 11 } } }, tooltip: { callbacks: {
           label: ctx => {
             const plotted = ctx.dataset.label + ': ' + Number(ctx.parsed.y).toLocaleString(undefined, { maximumFractionDigits: 4 }) + suffix;
             return plotted;
           }
         } } },
-        scales: { x: { ticks: { color: muted, maxTicksLimit: 7, maxRotation: 0 }, grid: { display: false } }, ...yAxes }
+        scales: { x: { ticks: { display:panel!==0,color: muted, maxTicksLimit: 7, maxRotation: 0 }, grid: { display: false } }, xNames:{axis:'x',position:'top',grid:{display:false,drawTicks:false},border:{display:false},ticks:{display:false},title:{display:true,text:' ',font:{size:10},padding:8}}, ...yAxes }
       } }));
     });
     drawCorrelation(labels, muted, grid);
     drawSummaries();
     drawDrawdown(labels,from,to,muted,grid);
+    updatePriceNote();
   }
   function drawCorrelation(labels, muted, grid) {
     const period = correlationPeriod(), datasets = [];
@@ -621,7 +648,7 @@
         + (missing.length ? ' No prices: ' + missing.join(', ') + '.' : '')
         + (short.length ? ' Insufficient rolling history: ' + short.join(', ') + '.' : '')
         + (failures.length ? ' ' + failures.join('; ') : '');
-    } finally { if (mine === generation) { $('run').disabled = false; $('cancel').hidden = true; } }
+    } finally { if (mine === generation) { $('run').disabled = false; $('cancel').hidden = true; updatePriceNote(); } }
   }
   root.rcInit = function () {
     if (initialized) { charts.forEach(c => c.resize()); return; } initialized = true;
@@ -732,8 +759,13 @@
       generation++; if (controller) controller.abort();
       $('run').disabled = false; $('cancel').hidden = true;
       $('status').textContent = 'Update cancelled. Saved prices remain visible.';
+      updatePriceNote();
     };
     $('clear').onclick = () => { selected = []; invalidate(); save(); paintChips(); };
+    for (const id of ['price','drawdown']) {
+      const body=$('chart-'+id).parentElement.parentElement;
+      body.onscroll=()=>{const peer=$('chart-'+(id==='price'?'drawdown':'price')).parentElement.parentElement;if(peer.scrollLeft!==body.scrollLeft) peer.scrollLeft=body.scrollLeft;};
+    }
     $('status').textContent = selected.length ? 'Saved tickers restored. Select Analyze to load prices.' : 'Select tickers to view rolling change analysis';
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', root.rcInit, { once: true });

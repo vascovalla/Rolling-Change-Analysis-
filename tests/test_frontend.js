@@ -70,7 +70,7 @@ async function ui() {
   const origin = `http://127.0.0.1:${server.address().port}`;
   const calls = [], searches = [], pageErrors = [], unexpected = [];
   let browser;
-  let fail = false, refreshing = false, hold = false, catalogFail = false, stale = false, boundary = false, gaps = false;
+  let fail = false, refreshing = false, hold = false, catalogFail = false, stale = false, boundary = false, gaps = false, nvdaCold = false;
   let heldHistory = [], heldCatalog = [];
   const fixture = { dates: [], last: [] };
   for (let d = new Date('2024-12-30T00:00:00Z'), i = 0; d <= new Date('2026-10-26T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 1), i++) {
@@ -97,12 +97,12 @@ async function ui() {
       }
       if (url.pathname !== '/api/history') { unexpected.push(url.pathname); await route.abort(); return; }
       calls.push(url);
-      const snapshot = { fail, refreshing, boundary };
+      const snapshot = { fail, refreshing, boundary, nvdaCold };
       if (hold) await new Promise(resolve => heldHistory.push(resolve));
       if (snapshot.fail) { await reply(route,{error:'Provider offline'},503).catch(() => {}); return; }
       const data = {};
       for (const ticker of url.searchParams.get('tickers').split(',')) {
-        if (ticker.startsWith('MISSING')) continue;
+        if (ticker.startsWith('MISSING') || (snapshot.nvdaCold && snapshot.refreshing && !url.searchParams.has('job') && ticker==='NVDA US Equity')) continue;
         const full = snapshot.boundary ? { dates:boundaryRows.map(r=>r.date), last:boundaryRows.map(r=>r.value) } : {dates:fixture.dates,last:fixture.last.map(v=>v*(ticker==='SPX Index'?10:ticker==='700 HK Equity'?0.01:1))};
         const from = url.searchParams.get('from'), to = url.searchParams.get('to');
         const rows = full.dates.map((date,i)=>({date,value:full.last[i]}));
@@ -226,7 +226,7 @@ async function ui() {
     assert.equal(calls[0].searchParams.get('range'),'1');
     assert.equal(calls[0].searchParams.get('to'),'2026-10-26');
     let info = await charts(); assert.ok(info.every(c=>c.count===3));
-    assert.equal(info[0].title,'% Change','multiple tickers default to return overlay');
+    assert.equal(info[0].title,'AAPL US Equity','multiple tickers default to return overlay');
     assert.equal(await page.locator('[data-rc-price-scale=rebase]').count(),0,'no rebasing control');
     assert.ok(info[0].values.filter(v=>v!==null)[0]===0);
     const priceTooltip = await page.evaluate(()=>{
@@ -237,17 +237,17 @@ async function ui() {
     assert.match(priceTooltip,/: 0%$/,'tooltip shows ticker and plotted value only');
     const scaleFetches=calls.length, rollingBefore=info[1].values;
     await page.click('[data-rc-price-scale=pct]'); info=await charts();
-    assert.equal(info[0].title,'% Change');
+    assert.equal(info[0].title,'AAPL US Equity');
     assert.equal(info[0].values.find(v=>v!==null),0);
     assert.equal(await page.evaluate(()=>Chart.getChart(document.getElementById('rc-chart-price')).options.scales.y.ticks.callback(10)),'10%');
     assert.match(await page.locator('.rc-summary-table thead').first().textContent(),/PCTL/);
 
     await page.click('[data-rc-price-scale=zscore]'); info=await charts();
-    assert.equal(info[0].title,'Z-score');
+    assert.equal(info[0].title,'AAPL US Equity');
     assert.ok(info[0].values.some(v=>Number.isFinite(v)));
     assert.equal(await page.textContent('#rc-price-note'),'','no explanatory chart note');
     await page.click('[data-rc-price-scale=raw]'); info=await charts();
-    assert.equal(info[0].title,'Price');
+    assert.equal(info[0].title,'AAPL US Equity');
     assert.equal(info[0].values.find(v=>v!==null),136.7);
     assert.deepEqual(info[1].values,rollingBefore,'price scales do not modify rolling changes');
     assert.equal(calls.length,scaleFetches,'scaling uses loaded prices without fetching');
@@ -335,7 +335,7 @@ async function ui() {
     let axes=await axisInfo();
     assert.ok(axes.every(c=>new Set(c.ids).size===3),'each ticker gets a separate axis on all charts');
     assert.ok(axes.every(c=>c.visibleAxes===3),'every independent ticker scale is visible');
-    assert.ok(axes.every(c=>c.axisTitles.every(t=>Array.isArray(t) && t.length===2 && !/L[0-9]|R[0-9]|[()]/.test(t.join(' ')))),'axis titles show ticker and metric only');
+    assert.ok(axes.every(c=>c.axisTitles.every(t=>typeof t==='string' && / (Equity|Index|Curncy|Comdty)$/.test(t))),'axis names contain only the ticker');
     const legendToggle=()=>page.evaluate(()=>{
       const c=Chart.getChart(document.getElementById('rc-chart-price'));
       c.options.plugins.legend.onClick(null,{datasetIndex:1},{chart:c});
@@ -372,10 +372,10 @@ async function ui() {
     assert.match(await page.locator('.rc-summary-table tbody td').first().textContent(),/%/);
     const beforeMode = calls.length;
     await page.click('[data-rc-change-mode=abs]'); info = await charts();
-    assert.equal(info[1].title,'Change'); assert.equal(info[2].title,'Change');
+    assert.equal(info[1].title,''); assert.equal(info[2].title,'');
     assert.equal((await page.locator('.rc-summary-table tbody td').first().textContent()).includes('%'),false);
     await page.click('[data-rc-change-mode=pct]'); info = await charts();
-    assert.equal(info[1].title,'% Change'); assert.equal(info[0].title,'Price');
+    assert.equal(info[1].title,''); assert.equal(info[0].title,'');
     assert.equal(calls.length,beforeMode,'mode changes reuse history');
     await page.selectOption('#rc-first','6m'); assert.ok((await charts()).every(c=>c===null));
     await analyze(); assert.equal(await page.textContent('#rc-title-first'),'Rolling 6 months change');
@@ -477,6 +477,14 @@ async function ui() {
     assert.ok(axes.every(c=>c.positions.every(position=>position==='right')),'all independent Y axes are on the right');
     assert.equal(await page.evaluate(()=>Chart.getChart(document.getElementById('rc-chart-correlation')).scales.y.position),'right','correlation Y axis is on the right');
     assert.ok(axes.every(c=>new Set(c.ids).size===101 && c.visibleAxes===101 && c.width>100),'many tickers keep separate scales without collapsing the plot');
+    const mostlyHidden=await page.evaluate(()=>{
+      const chart=Chart.getChart(document.getElementById('rc-chart-price'));
+      chart.options.plugins.legend.display=false;
+      for(let i=2;i<chart.data.datasets.length;i++)chart.setDatasetVisibility(i,false);
+      chart.options.plugins.legend.onClick(null,{datasetIndex:1},{chart});
+      return {width:chart.chartArea.width,hiddenWidths:Object.values(chart.scales).filter(scale=>scale.axis==='y'&&!scale.options.display).map(scale=>scale.width)};
+    });
+    assert.ok(mostlyHidden.width>100 && mostlyHidden.hiddenWidths.every(width=>width===0),'hidden ticker axes do not consume plot width');
     assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('jcap.rolling-analysis.settings.v1')).selected.length),101);
     assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('rollingChange')).selected[0]),'OTHER US Equity');
     assert.equal(await page.evaluate(()=>['HISTORY','jcapStore','_posTickerMatches'].some(key=>key in window)),false);
@@ -505,8 +513,8 @@ async function ui() {
     assert.ok(filled.every(c=>c.index>0 && c.current!==null && c.current===c.previous),'all four charts carry the last value across a missing closing date');
     assert.ok(filled.every(c=>c.position==='right'),'all four charts put Y axes on the right');
     const featureFetches=calls.length;
-    const dd=await page.evaluate(()=>{const chart=Chart.getChart(document.getElementById('rc-chart-drawdown')); return {count:chart.data.datasets.length,max:chart.scales.y.max,position:chart.scales.y.position,last:chart.canvas.closest('.rc-chart-card')===document.getElementById('rc-results').lastElementChild};});
-    assert.deepEqual(dd,{count:2,max:0,position:'right',last:true},'drawdown includes every selected asset at the bottom');
+    const dd=await page.evaluate(()=>{const chart=Chart.getChart(document.getElementById('rc-chart-drawdown')); return {count:chart.data.datasets.length,max:chart.scales.y.max,position:chart.scales.y.position,subchart:chart.canvas.closest('.rc-chart-card')===document.getElementById('rc-chart-price').closest('.rc-chart-card')};});
+    assert.deepEqual(dd,{count:2,max:0,position:'right',subchart:true},'drawdown includes every selected asset below Price in the same panel');
     await page.evaluate(()=>window.featureCharts=['price','first','second','correlation','drawdown'].map(id=>Chart.getChart(document.getElementById('rc-chart-'+id))));
     const fullCount=Number((await page.locator('.rc-summary-table tbody td').nth(1).getAttribute('title')).match(/^\d+/)[0]);
     await page.selectOption('#rc-summary-period','1y');
@@ -533,6 +541,25 @@ async function ui() {
     assert.ok((await charts()).every(chart=>chart===null),'cancelled partial results are not treated as reusable five-year coverage');
     assert.equal(await page.textContent('#rc-summary-range-note'),'','invalidated summaries clear old sample dates');
     await analyze();
+    await page.click('#rc-clear'); await paste('AAPL US Equity\nNVDA US Equity');
+    await page.click('[data-rc-price-scale=raw]'); await page.selectOption('#rc-axes','separate');
+    nvdaCold=true; refreshing=true;
+    await page.click('#rc-run');
+    await page.waitForFunction(()=>document.getElementById('rc-status').textContent.includes('filling missing dates'));
+    const coldNvda=await page.evaluate(()=>{const c=Chart.getChart(document.getElementById('rc-chart-price'));return {empty:c.data.datasets[1].data.every(v=>v===null),axis:c.options.scales.y1.display,note:document.getElementById('rc-price-note').textContent};});
+    assert.equal(coldNvda.empty,true); assert.equal(coldNvda.axis,false,'missing NVDA data has no misleading 0–1 axis');
+    assert.match(coldNvda.note,/NVDA US Equity.*Loading prices/);
+    await ready(); refreshing=false; nvdaCold=false;
+    const loadedNvda=await page.evaluate(()=>{const c=Chart.getChart(document.getElementById('rc-chart-price')),dd=Chart.getChart(document.getElementById('rc-chart-drawdown'));return {visible:c.isDatasetVisible(1),points:c.data.datasets[1].data.filter(Number.isFinite).length,axis:c.options.scales.y1.display,max:c.scales.y1.max,names:Object.values(c.scales).filter(s=>s.axis==='y').every(s=>s.options.title.display===false),leftError:Math.abs(c.chartArea.left-dd.chartArea.left),rightError:Math.abs(c.chartArea.right-dd.chartArea.right)};});
+    assert.ok(loadedNvda.visible && loadedNvda.points>0 && loadedNvda.axis && loadedNvda.max>1,'NVDA line and real price axis appear when its data arrives');
+    assert.equal(loadedNvda.names,true,'vertical unit titles are removed');
+    assert.ok(loadedNvda.leftError<2 && loadedNvda.rightError<2,'Price and drawdown share the same date positions');
+    await page.click('#rc-clear'); await paste('AAPL US Equity\nNVDA US Equity'); nvdaCold=true; refreshing=true;
+    await page.click('#rc-run');
+    await page.waitForFunction(()=>document.getElementById('rc-status').textContent.includes('filling missing dates'));
+    await page.click('#rc-cancel'); refreshing=false; nvdaCold=false;
+    assert.match(await page.textContent('#rc-price-note'),/NVDA US Equity.*Select Analyze/,'cancelled missing series stops showing a loading message');
+    assert.equal((await page.textContent('#rc-price-note')).includes('Loading prices'),false);
     await page.fill('#rc-from','2026-11-20'); await page.fill('#rc-to','2026-01-01');
     const invalidDateFetches=calls.length; await analyze();
     assert.equal(calls.length,invalidDateFetches,'reversed custom dates do not fetch');
