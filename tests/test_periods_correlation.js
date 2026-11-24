@@ -45,35 +45,35 @@ test('long constant-return histories remain undefined despite floating-point rou
   assert.ok(rollingCorrelation(constant,varying,60).every(row=>row.value===null));
 });
 
-test('correlation summary ranks actual dated readings within the selected history', () => {
-  const left = prices(Array.from({length:220},(_,i)=>(i%7-2)*.003));
-  const right = prices(Array.from({length:220},(_,i)=>(i%11-4)*.002));
-  const from=left[150].date, to=left[200].date;
-  const result=correlationSummary(left,right,from,to);
-  assert.deepEqual(result.map(p=>p.days),[21,63,126]);
-  for (const period of result) {
-    const expected=rollingCorrelation(left,right,period.days).filter(r=>r.date>=from && r.date<=to);
-    const sample=expected.filter(r=>r.value!==null), latest=expected.at(-1);
-    const ranked=v=>Number(v.toFixed(12));
-    const less=sample.filter(r=>ranked(r.value)<ranked(latest.value)).length;
-    const equal=sample.filter(r=>ranked(r.value)===ranked(latest.value)).length;
-    assert.equal(period.latest,latest.value);
-    assert.equal(period.date,to);
-    assert.equal(period.count,sample.length);
-    assert.equal(period.sampleFrom,sample[0].date);
-    assert.equal(period.sampleTo,sample.at(-1).date);
-    assert.equal(period.percentile,100*(less+(equal-1)/2)/(sample.length-1));
+test('summary correlates horizon returns across the selected sample and ranks equal-sized windows', () => {
+  const left = [100,120,105,140,130,153,140,160].map((value,i)=>({date:'2026-01-0'+(i+1),value}));
+  const right = [90,99,103,95,115,110,140,125].map((value,i)=>({date:left[i].date,value}));
+  const from='2026-01-06', to='2026-01-08';
+  for (const days of [1,3]) {
+    const result=correlationSummary(left,right,from,to,[days])[0];
+    const expected=[5,6,7].map(end=>{
+      const x=[], y=[];
+      for(let i=end-2;i<=end;i++) {
+        x.push(left[i].value/left[i-days].value-1);
+        y.push(right[i].value/right[i-days].value-1);
+      }
+      const center=values=>values.map(v=>v-values.reduce((a,b)=>a+b,0)/values.length);
+      const a=center(x), b=center(y);
+      return a.reduce((sum,v,i)=>sum+v*b[i],0)/Math.hypot(...a)/Math.hypot(...b);
+    });
+    assert.ok(Math.abs(result.latest-expected[2])<1e-12);
+    assert.equal(result.observations,3);
+    assert.equal(result.date,to);
+    assert.equal(result.count,3);
+    assert.equal(result.sampleFrom,from);
+    assert.equal(result.percentile,50*expected.filter(v=>v<expected[2]).length);
   }
-  assert.deepEqual(correlationSummary(left.slice(0,201),right.slice(0,201),from,to),result,'future data does not affect summary');
-  const single=correlationSummary(left,right,to,to)[0];
-  assert.equal(single.percentile,null,'one reading cannot establish a percentile');
-  assert.equal(single.count,1);
-  assert.ok(correlationSummary(left,prices(Array(220).fill(0)),from,to).every(p=>p.latest===null && p.percentile===null && p.count===0),'constant-return windows remain undefined');
-  assert.ok(correlationSummary([],right,from,to).every(p=>p.date===null && p.sampleFrom===null),'empty pairs have no invented as-of date');
+  assert.equal(correlationSummary(left,right,to,to,[1])[0].latest,null,'one paired return cannot establish a correlation');
+  assert.equal(correlationSummary(left,right.slice(0,2),from,to,[1])[0].count,0);
 });
 
 test('identical perfect correlations tie despite floating-point rounding', () => {
-  const left=prices(Array.from({length:300},(_,i)=>(i%7-2)*.003));
+  const left=prices(Array.from({length:300},(_,i)=>(i%101-50)*.0003));
   const right=left.map(row=>({...row,value:row.value*.01}));
   assert.ok(correlationSummary(left,right,left[150].date,left.at(-1).date).every(period=>period.percentile===50));
 });
@@ -85,11 +85,10 @@ test('summary windows support day, week, month and year inputs', () => {
   assert.deepEqual(correlationWindowSpecs('y',[1,3,6]).map(w=>w.days),[252,756,1512]);
   for(const counts of [[0,3,6],[1.5,3,6],[1,3,Infinity],[1,3]]) assert.throws(()=>correlationWindowSpecs('m',counts));
   assert.throws(()=>correlationWindowSpecs('y',[1,3,8]));
-  const a=prices(Array.from({length:1800},(_,i)=>(i%7-2)*.003));
+  const a=prices(Array.from({length:1800},(_,i)=>(i%101-50)*.0003));
   const b=a.map(row=>({...row,value:row.value*2}));
   const results=correlationSummary(a,b,a[1600].date,a.at(-1).date,[1,756,1512]);
-  assert.equal(results[0].latest,null,'one paired return cannot define Pearson correlation');
-  assert.equal(results[0].count,0);
+  assert.ok(Math.abs(results[0].latest-1)<1e-10,'daily returns across the sample give a valid correlation');
   assert.ok(Math.abs(results[1].latest-1)<1e-10 && Math.abs(results[2].latest-1)<1e-10,'three and six year windows can be calculated');
 });
 

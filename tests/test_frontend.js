@@ -600,7 +600,7 @@ async function ui() {
     await page.evaluate(()=>window.priceBeforeSummaryUnit=Chart.getChart(document.getElementById('rc-chart-price')));
     await page.click('[data-corr-summary-unit="d"]');
     assert.deepEqual(await windowHeaders(),['Main asset','Asset','1D','3D','6D']);
-    assert.equal(await page.locator('.rc-correlation-table').first().locator('tbody td').nth(2).textContent(),'—','one-day Pearson correlation is undefined');
+    assert.equal(await page.locator('.rc-correlation-table').first().locator('tbody td').nth(2).textContent(),'1.00','daily returns are correlated across the selected history');
     await page.click('[data-corr-summary-unit="w"]');
     assert.deepEqual(await windowHeaders(),['Main asset','Asset','1W','3W','6W']);
     await page.click('[data-corr-summary-unit="m"]');

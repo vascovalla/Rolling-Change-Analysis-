@@ -137,10 +137,24 @@
     return {series,anchorDates,warning:missingBase.length ? 'No positive starting price for '+missingBase.join(', ')+'.' : ''};
   }
 
+  function sharedCloses(left, right) {
+    const other = new Map(right.map(row => [row.date, row.value]));
+    return left.filter(row => Number.isFinite(row.value) && Number.isFinite(other.get(row.date)))
+      .map(row => ({date:row.date, x:row.value, y:other.get(row.date)}));
+  }
+  function pairedReturns(closes, days) {
+    return closes.map(({date, x, y}, index) => {
+      const base = closes[index-days];
+      if (!base || base.x === 0 || base.y === 0) return {date, pair:null};
+      const a = x/base.x-1, b = y/base.y-1;
+      return {date, pair:Number.isFinite(a) && Number.isFinite(b) ? [a,b] : null};
+    });
+  }
   function rollingCorrelation(left, right, period) {
     if (!Number.isInteger(period) || period < 2 || period > 2000) throw new RangeError('Correlation needs 2–2,000 shared trading days.');
-    const other = new Map(right.map(row => [row.date, row.value]));
-    const shared = left.filter(row => Number.isFinite(row.value) && Number.isFinite(other.get(row.date)));
+    return rollingPearson(pairedReturns(sharedCloses(left,right),1),period);
+  }
+  function rollingPearson(rows, period) {
     const returns = [];
     let x0, y0, sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, valid = 0;
     function accumulate(pair, sign) {
@@ -148,14 +162,12 @@
       const [x, y] = pair;
       sx += sign*x; sy += sign*y; sxx += sign*x*x; syy += sign*y*y; sxy += sign*x*y; valid += sign;
     }
-    return shared.map((row, i) => {
+    return rows.map(({date, pair:raw}, i) => {
       let pair = null;
-      if (i && shared[i-1].value !== 0 && other.get(shared[i-1].date) !== 0) {
-        const x = row.value / shared[i-1].value - 1, y = other.get(row.date) / other.get(shared[i-1].date) - 1;
-        if (Number.isFinite(x) && Number.isFinite(y)) {
-          if (x0 === undefined) { x0 = x; y0 = y; }
-          pair = [x-x0, y-y0];
-        }
+      if (raw) {
+        const [x,y] = raw;
+        if (x0 === undefined) { x0 = x; y0 = y; }
+        pair = [x-x0, y-y0];
       }
       returns.push(pair); accumulate(pair, 1);
       if (i >= period) accumulate(returns[i-period], -1);
@@ -170,7 +182,7 @@
           if (Number.isFinite(correlation)) value = Math.max(-1, Math.min(1, correlation));
         }
       }
-      return {date:row.date, value};
+      return {date, value};
     });
   }
   function correlationPairs(tickers, main) {
@@ -185,16 +197,18 @@
     return counts.map(count=>({label:count+unit.toUpperCase(),days:count*CORRELATION_UNITS[unit]}));
   }
   function correlationSummary(left, right, from, to, windows = [21,63,126]) {
+    const closes = sharedCloses(left,right).filter(row => row.date <= to);
     return windows.map(days => {
       if (!Number.isInteger(days) || days<1 || days>2000) throw new RangeError('Choose 1–2,000 shared trading days.');
-      const rightDates=days===1 ? new Set(right.filter(row=>Number.isFinite(row.value)).map(row=>row.date)) : null;
-      const allRows=days===1 ? left.filter(row=>Number.isFinite(row.value) && rightDates.has(row.date)).map(row=>({date:row.date,value:null})) : rollingCorrelation(left,right,days);
-      const rows = allRows.filter(row => row.date >= from && row.date <= to);
+      const paired = pairedReturns(closes,days).filter(row => row.pair);
+      const observations = paired.filter(row => row.date >= from).length;
+      // Rank like-for-like correlations using the current sample's pair count.
+      const rows = observations < 2 ? [] : rollingPearson(paired,observations).filter(row => row.date >= from);
       const last = rows.at(-1), sample = rows.filter(row => row.value !== null);
       const latest = last?.value ?? null;
       // Treat floating-point noise as ties rather than ranking identical correlations.
       const ranked = value => value === null ? null : Number(value.toFixed(12));
-      return { days, date:last?.date || null, latest,
+      return { days, observations, date:last?.date || null, latest,
         percentile:percentile(ranked(latest), sample.map(row => ranked(row.value))), count:sample.length,
         sampleFrom:sample[0]?.date || null, sampleTo:sample.at(-1)?.date || null };
     });
@@ -446,8 +460,7 @@
         for (const period of pair.periods) {
           const value = ranked ? period.percentile : period.latest;
           const cell=text('td',value===null ? '—' : ranked ? String(Math.round(value)) : value.toFixed(2));
-          cell.title = 'As of '+(period.date || '—')+'; '+period.days+' shared trading days. '+
-            (period.days===1 ? 'Pearson correlation needs at least two paired returns. ' : '')+
+          cell.title = 'As of '+(period.date || '—')+'; '+period.days+'-trading-day returns; '+period.observations+' paired returns in the current sample. '+
             (period.count ? 'Percentile history: '+period.sampleFrom+' to '+period.sampleTo+'; '+period.count+' valid daily correlations.' : 'Insufficient shared history or constant returns.')+
             ' Percentiles use average ranks for ties; at least two readings are required.';
           if (ranked) { cell.style.backgroundColor=percentileColor(value); cell.style.color=percentileTextColor(value); }
