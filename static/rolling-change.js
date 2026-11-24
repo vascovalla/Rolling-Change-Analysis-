@@ -292,13 +292,13 @@
   }
   function save() {
     const customPeriods = Object.fromEntries(['first','second'].map(id => [id,{count:$(id+'-count').value,unit:$(id+'-unit').value}]));
-    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ selected, range, summaryPeriod:$('summary-period').value, corrSummaryUnit, corrSummaryCounts, from: $('from').value, to: $('to').value, first: $('first').value, second: $('second').value, customPeriods, correlationPeriod:$('correlation-period').value, correlationCount:$('correlation-count').value, hiddenPairs:[...hiddenPairs], mode: changeMode, axes: $('axes').value, priceScale: priceScaleChoice })); } catch (_) {}
+    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ selected, range, summaryPeriod:$('summary-period').value, correlationSummaryPeriod:$('correlation-summary-period').value, corrSummaryUnit, corrSummaryCounts, from: $('from').value, to: $('to').value, first: $('first').value, second: $('second').value, customPeriods, correlationPeriod:$('correlation-period').value, correlationCount:$('correlation-count').value, hiddenPairs:[...hiddenPairs], mode: changeMode, axes: $('axes').value, priceScale: priceScaleChoice })); } catch (_) {}
   }
   function invalidate() {
     generation++; if (controller) controller.abort();
     $('summary-tables').replaceChildren();
     clearCorrelationTables(); $('correlation-summary').removeAttribute('title');
-    $('summary-period').title = ''; $('run').title = '';
+    $('summary-period').title = ''; $('correlation-summary-period').title = ''; $('run').title = '';
     $('price-note').textContent = ''; $('price-note').dataset.warning = '';
     history = {}; loadedRange = null; reusableRange = null; pendingSummaryHistory=false; destroy(); $('results').classList.add('rc-results-empty'); updateTitles(); $('run').disabled = false; $('cancel').hidden = true;
     $('status').textContent = selected.length ? 'Ready. Select Analyze to use saved prices and fill missing dates.' : 'Select tickers to view rolling change analysis';
@@ -472,11 +472,14 @@
   }
   function drawSummaries() {
     if (!loadedRange) return;
-    const sample = summaryRangeFor(loadedRange, $('summary-period').value);
-    const counts = Object.values(history).flatMap(rows=>rows.filter(row=>row.date>=sample.from && row.date<=sample.to).map(row=>row.date)).sort();
-    $('summary-period').title = 'Sample: '+sample.from+' to '+sample.to+(counts.length ? ' · Available closes: '+counts[0]+' to '+counts.at(-1) : ' · No prices available');
-    drawSummary(sample.from,sample.to,changeMode);
-    drawCorrelationSummary(sample.from,sample.to);
+    const rollingSample=summaryRangeFor(loadedRange,$('summary-period').value);
+    const correlationSample=summaryRangeFor(loadedRange,$('correlation-summary-period').value);
+    for(const [id,sample] of [['summary-period',rollingSample],['correlation-summary-period',correlationSample]]) {
+      const dates=Object.values(history).flatMap(rows=>rows.filter(row=>row.date>=sample.from && row.date<=sample.to).map(row=>row.date)).sort();
+      $(id).title='Sample: '+sample.from+' to '+sample.to+(dates.length ? ' · Available closes: '+dates[0]+' to '+dates.at(-1) : ' · No prices available');
+    }
+    drawSummary(rollingSample.from,rollingSample.to,changeMode);
+    drawCorrelationSummary(correlationSample.from,correlationSample.to);
   }
   function drawDrawdown(labels, from, to, muted, grid) {
     $('chart-drawdown').parentElement.style.minWidth=$('chart-price').parentElement.style.minWidth;
@@ -707,6 +710,8 @@
           try {correlationWindowSpecs(unit,saved.corrSummaryCounts?.[unit]); corrSummaryCounts[unit]=saved.corrSummaryCounts[unit].slice();} catch(_) {}
         }
         if (['1y','2y','5y'].includes(saved.summaryPeriod)) $('summary-period').value = saved.summaryPeriod;
+        const correlationHistory=saved.correlationSummaryPeriod || saved.summaryPeriod;
+        if (['1y','2y','5y'].includes(correlationHistory)) $('correlation-summary-period').value=correlationHistory;
         if (['ytd','1m','3m','6m','1y','2y','3y','5y'].includes(saved.range)) range = saved.range;
         if (saved.range === 'custom' && isoDate(saved.from) && isoDate(saved.to) && saved.from <= saved.to) {
           range='custom'; restoredDates={from:saved.from,to:saved.to};
@@ -749,7 +754,7 @@
       }
     });
     syncCustomControls(); paintChips(); updateTitles();
-    $('summary-period').onchange = () => { save(); drawSummaries(); };
+    ['summary-period','correlation-summary-period'].forEach(id=>{$(id).onchange=()=>{save();drawSummaries();};});
     syncSummaryWindowControls();
     document.querySelectorAll('[data-corr-summary-unit]').forEach(button=>{button.onclick=()=>{
       corrSummaryUnit=button.dataset.corrSummaryUnit; syncSummaryWindowControls(); updateSummaryWindows();

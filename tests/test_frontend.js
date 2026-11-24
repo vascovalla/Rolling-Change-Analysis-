@@ -521,9 +521,10 @@ async function ui() {
     const shortCount=Number((await page.locator('.rc-summary-table tbody td').nth(1).getAttribute('title')).match(/^\d+/)[0]);
     assert.ok(shortCount<fullCount,'one-year percentile uses fewer readings than five-year history');
     assert.ok((await page.locator('#rc-summary-period').getAttribute('title')).includes(shifted(new Date().toISOString().slice(0,10),'1y')));
-    await page.selectOption('#rc-summary-period','2y');
+    await page.selectOption('#rc-correlation-summary-period','2y');
+    assert.equal(await page.inputValue('#rc-summary-period'),'1y','correlation history does not change rolling summary history');
     assert.ok((await page.locator('#rc-correlation-summary').getAttribute('title')).includes(shifted(new Date().toISOString().slice(0,10),'2y')),'correlation percentiles use the same summary period');
-    await page.selectOption('#rc-summary-period','5y');
+    await page.selectOption('#rc-summary-period','5y'); await page.selectOption('#rc-correlation-summary-period','5y');
     assert.equal(await page.evaluate(()=>window.featureCharts.every((chart,index)=>chart===Chart.getChart(document.getElementById('rc-chart-'+['price','first','second','correlation','drawdown'][index])))),true,'summary controls do not recreate charts');
     assert.equal(calls.length,featureFetches,'summary periods use loaded prices');
     await page.click('[data-rc-range="2y"]');
@@ -613,7 +614,9 @@ async function ui() {
     await page.fill('#rc-corr-summary-count-0','2');await page.locator('#rc-corr-summary-count-0').dispatchEvent('change');
     await page.getByRole('button',{name:'Remove MAGS US Equity',exact:true}).click(); await analyze();
     assert.deepEqual((await charts())[0].values,independentStarts[0].values,'removing a newer asset does not alter older asset returns');
+    await page.selectOption('#rc-summary-period','1y'); await page.selectOption('#rc-correlation-summary-period','2y');
     await page.reload(); await page.waitForFunction(()=>document.getElementById('rc-to').max.length>0);
+    assert.equal(await page.inputValue('#rc-summary-period'),'1y'); assert.equal(await page.inputValue('#rc-correlation-summary-period'),'2y','separate history settings survive reload');
     assert.equal(await page.inputValue('#rc-corr-summary-count-0'),'2','custom correlation windows survive reload');
     assert.equal(await page.getAttribute('[data-corr-summary-unit="m"]','aria-pressed'),'true');
     assert.deepEqual(unexpected,[]); assert.deepEqual(pageErrors,[]);
