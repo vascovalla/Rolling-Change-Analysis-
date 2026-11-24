@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { shifted, rolling, rollingCorrelation, correlationSummary, correlationWindowSpecs } = require('../static/rolling-change.js');
+const { shifted, rolling, rollingCorrelation, correlationSummary, correlationWindowSpecs, correlationPairs } = require('../static/rolling-change.js');
 
 test('custom calendar periods use the prior available close and month-end clamping', () => {
   assert.equal(shifted('2026-03-31', '5d'), '2026-03-26');
@@ -91,4 +91,12 @@ test('summary windows support day, week, month and year inputs', () => {
   assert.equal(results[0].latest,null,'one paired return cannot define Pearson correlation');
   assert.equal(results[0].count,0);
   assert.ok(Math.abs(results[1].latest-1)<1e-10 && Math.abs(results[2].latest-1)<1e-10,'three and six year windows can be calculated');
+});
+
+test('correlation pairs use one selected main asset',()=>{
+  assert.deepEqual(correlationPairs(['A','B','C']),[{left:'A',right:'B'},{left:'A',right:'C'}]);
+  assert.deepEqual(correlationPairs(['A','B','C'],'B'),[{left:'B',right:'A'},{left:'B',right:'C'}]);
+  assert.deepEqual(correlationPairs(['A','C'],'B'),[{left:'A',right:'C'}],'removed main falls back to the first asset');
+  assert.deepEqual(correlationPairs(['A'],'A'),[]);
+  assert.deepEqual(correlationPairs([],null),[]);
 });

@@ -173,6 +173,10 @@
       return {date:row.date, value};
     });
   }
+  function correlationPairs(tickers, main) {
+    const primary=tickers.includes(main) ? main : tickers[0];
+    return tickers.filter(ticker=>ticker!==primary).map(ticker=>({left:primary,right:ticker}));
+  }
   const CORRELATION_UNITS = {d:1,w:5,m:21,y:252};
   function correlationWindowSpecs(unit, counts) {
     if (!Object.hasOwn(CORRELATION_UNITS,unit) || !Array.isArray(counts) || counts.length!==3) throw new RangeError('Choose three valid correlation windows.');
@@ -210,7 +214,7 @@
     });
   }
   // Export pure calculations for deterministic tests without a browser or live feed.
-  if (typeof module !== 'undefined' && module.exports) module.exports = { canonical, shifted, normalize, rolling, percentile, summary, priceOverlay, rollingCorrelation, percentileColor, forwardFill, correlationSummary, drawdown, dataRangeFor, summaryRangeFor, correlationWindowSpecs };
+  if (typeof module !== 'undefined' && module.exports) module.exports = { canonical, shifted, normalize, rolling, percentile, summary, priceOverlay, rollingCorrelation, percentileColor, forwardFill, correlationSummary, drawdown, dataRangeFor, summaryRangeFor, correlationWindowSpecs, correlationPairs };
   if (!root.document) return;
   const $ = id => document.getElementById('rc-' + id);
   let selected = [], history = {}, charts = [], initialized = false, matches = [], active = -1, generation = 0, controller, range = '5y', loadedRange = null, reusableRange = null, restoredDates = null;
@@ -260,7 +264,29 @@
     });
   }
   let knownCatalog = new Map(), searchGeneration = 0, searchController, searchTimer;
-  let hiddenPairs = new Set();
+  let hiddenPairs = new Set(), mainAsset = null;
+  function mainCorrelationAsset() {
+    if(!selected.includes(mainAsset)) mainAsset=selected[0] || null;
+    return mainAsset;
+  }
+  function paintMainAssetButtons() {
+    const container=$('correlation-main'); container.replaceChildren(); container.hidden=!selected.length;
+    const main=mainCorrelationAsset();
+    if(!selected.length) return;
+    container.append(text('span','Main asset','rc-control-label'));
+    selected.forEach(ticker=>{
+      const button=text('button',ticker,'rc-button'); button.type='button';
+      button.dataset.correlationMain=ticker; button.setAttribute('aria-label','Use '+ticker+' as main asset');
+      button.classList.toggle('active',ticker===main); button.setAttribute('aria-pressed',String(ticker===main));
+      button.onclick=()=>{
+        mainAsset=ticker;
+        container.querySelectorAll('button').forEach(item=>{const active=item.dataset.correlationMain===ticker;item.classList.toggle('active',active);item.setAttribute('aria-pressed',String(active));});
+        save(); redrawCorrelation();
+        if(loadedRange) {const sample=summaryRangeFor(loadedRange,$('correlation-summary-period').value);drawCorrelationSummary(sample.from,sample.to);}
+      };
+      container.append(button);
+    });
+  }
   function redrawCorrelation() {
     if (!Object.keys(history).length) return;
     try { correlationPeriod(); }
@@ -291,8 +317,9 @@
     $('correlation-custom').hidden = $('correlation-period').value !== 'custom';
   }
   function save() {
+    mainCorrelationAsset();
     const customPeriods = Object.fromEntries(['first','second'].map(id => [id,{count:$(id+'-count').value,unit:$(id+'-unit').value}]));
-    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ selected, range, summaryPeriod:$('summary-period').value, correlationSummaryPeriod:$('correlation-summary-period').value, corrSummaryUnit, corrSummaryCounts, from: $('from').value, to: $('to').value, first: $('first').value, second: $('second').value, customPeriods, correlationPeriod:$('correlation-period').value, correlationCount:$('correlation-count').value, hiddenPairs:[...hiddenPairs], mode: changeMode, axes: $('axes').value, priceScale: priceScaleChoice })); } catch (_) {}
+    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ selected, mainAsset, range, summaryPeriod:$('summary-period').value, correlationSummaryPeriod:$('correlation-summary-period').value, corrSummaryUnit, corrSummaryCounts, from: $('from').value, to: $('to').value, first: $('first').value, second: $('second').value, customPeriods, correlationPeriod:$('correlation-period').value, correlationCount:$('correlation-count').value, hiddenPairs:[...hiddenPairs], mode: changeMode, axes: $('axes').value, priceScale: priceScaleChoice })); } catch (_) {}
   }
   function invalidate() {
     generation++; if (controller) controller.abort();
@@ -351,7 +378,7 @@
     $('search').value = ''; closeSuggestions(); $('search').focus();
   }
   function paintChips() {
-    syncChartControls();
+    syncChartControls(); paintMainAssetButtons();
     $('help').hidden = !selected.length;
     $('status').classList.toggle('rc-empty', !selected.length);
     if (!selected.length) $('status').textContent = 'Select tickers to view rolling change analysis';
@@ -406,12 +433,8 @@
     const container = $('correlation-tables'); clearCorrelationTables(); $('correlation-summary').removeAttribute('title');
     if(corrSummaryInvalid) return;
     const specs=correlationWindowSpecs(corrSummaryUnit,corrSummaryCounts[corrSummaryUnit]);
-    const pairs = [];
-    for (let i=0; i<selected.length; i++) {
-      for (let j=i+1; j<selected.length; j++) {
-        pairs.push({left:selected[i], right:selected[j], periods:correlationSummary(history[selected[i]] || [], history[selected[j]] || [], from, to,specs.map(window=>window.days))});
-      }
-    }
+    const pairs=correlationPairs(selected,mainCorrelationAsset()).map(pair=>({...pair,
+      periods:correlationSummary(history[pair.left] || [],history[pair.right] || [],from,to,specs.map(window=>window.days))}));
     if (!pairs.length) return;
     for (const ranked of [false,true]) {
       const table=container.querySelectorAll('table')[ranked?1:0];
@@ -595,14 +618,12 @@
   function drawCorrelation(labels, muted, grid) {
     const period = correlationPeriod(), datasets = [];
     let hasValues = false;
-    for (let i=0; i<selected.length; i++) {
-      for (let j=i+1; j<selected.length; j++) {
-        const left=selected[i], right=selected[j], key=JSON.stringify([left,right].sort());
-        const values = new Map(rollingCorrelation(history[left] || [], history[right] || [], period).map(row => [row.date,row.value]));
-        const data = forwardFill(labels, values), index = datasets.length;
-        if (data.some(value => value !== null)) hasValues = true;
-        datasets.push({label:left+' / '+right, _pairKey:key, data, hidden:hiddenPairs.has(key), borderColor:colors[index % colors.length], borderDash:index<colors.length?[]:[6,3+Math.floor(index/colors.length)], borderWidth:1.7, pointRadius:0, pointHitRadius:7, spanGaps:false});
-    }
+    for (const {left,right} of correlationPairs(selected,mainCorrelationAsset())) {
+      const key=JSON.stringify([left,right].sort());
+      const values=new Map(rollingCorrelation(history[left] || [],history[right] || [],period).map(row=>[row.date,row.value]));
+      const data=forwardFill(labels,values), index=datasets.length;
+      if(data.some(value=>value!==null)) hasValues=true;
+      datasets.push({label:left+' / '+right,_pairKey:key,data,hidden:hiddenPairs.has(key),borderColor:colors[index%colors.length],borderDash:index<colors.length?[]:[6,3+Math.floor(index/colors.length)],borderWidth:1.7,pointRadius:0,pointHitRadius:7,spanGaps:false});
     }
     $('correlation-note').textContent = selected.length >= 2 && !hasValues ? 'No correlation available. Select Analyze to load more history.' : '';
     charts.push(new Chart($('chart-correlation'), {type:'line', data:{labels,datasets}, plugins:[zeroBaseline], options:{
@@ -705,6 +726,7 @@
     try {
       const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null');
       if (saved) {
+        mainAsset=canonical(saved.mainAsset);
         if(Object.hasOwn(CORRELATION_UNITS,saved.corrSummaryUnit)) corrSummaryUnit=saved.corrSummaryUnit;
         for(const unit of Object.keys(CORRELATION_UNITS)) {
           try {correlationWindowSpecs(unit,saved.corrSummaryCounts?.[unit]); corrSummaryCounts[unit]=saved.corrSummaryCounts[unit].slice();} catch(_) {}
