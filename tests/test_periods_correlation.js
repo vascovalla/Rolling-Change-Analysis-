@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { shifted, rolling, rollingCorrelation, correlationSummary } = require('../static/rolling-change.js');
+const { shifted, rolling, rollingCorrelation, correlationSummary, correlationWindowSpecs } = require('../static/rolling-change.js');
 
 test('custom calendar periods use the prior available close and month-end clamping', () => {
   assert.equal(shifted('2026-03-31', '5d'), '2026-03-26');
@@ -76,4 +76,19 @@ test('identical perfect correlations tie despite floating-point rounding', () =>
   const left=prices(Array.from({length:300},(_,i)=>(i%7-2)*.003));
   const right=left.map(row=>({...row,value:row.value*.01}));
   assert.ok(correlationSummary(left,right,left[150].date,left.at(-1).date).every(period=>period.percentile===50));
+});
+
+test('summary windows support day, week, month and year inputs', () => {
+  assert.deepEqual(correlationWindowSpecs('d',[1,3,6]),[{label:'1D',days:1},{label:'3D',days:3},{label:'6D',days:6}]);
+  assert.deepEqual(correlationWindowSpecs('w',[1,3,6]).map(w=>w.days),[5,15,30]);
+  assert.deepEqual(correlationWindowSpecs('m',[2,4,9]).map(w=>w.days),[42,84,189]);
+  assert.deepEqual(correlationWindowSpecs('y',[1,3,6]).map(w=>w.days),[252,756,1512]);
+  for(const counts of [[0,3,6],[1.5,3,6],[1,3,Infinity],[1,3]]) assert.throws(()=>correlationWindowSpecs('m',counts));
+  assert.throws(()=>correlationWindowSpecs('y',[1,3,8]));
+  const a=prices(Array.from({length:1800},(_,i)=>(i%7-2)*.003));
+  const b=a.map(row=>({...row,value:row.value*2}));
+  const results=correlationSummary(a,b,a[1600].date,a.at(-1).date,[1,756,1512]);
+  assert.equal(results[0].latest,null,'one paired return cannot define Pearson correlation');
+  assert.equal(results[0].count,0);
+  assert.ok(Math.abs(results[1].latest-1)<1e-10 && Math.abs(results[2].latest-1)<1e-10,'three and six year windows can be calculated');
 });

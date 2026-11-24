@@ -126,3 +126,16 @@ button:disabled { cursor:wait; opacity:.55; }
 .rc-price-drawdown .rc-drawdown-body { height:150px; }
 
 #rc-status:empty, #rc-correlation-note:empty { display:none; }
+
+.rc-corr-summary-controls { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:8px 0; }
+.rc-corr-summary-controls [role=group] { display:flex; gap:4px; }
+
+.rc-window-error { color:#a52020; font-size:11px; margin:6px 0; }
+
+.rc-correlation-table th:nth-child(n+3) { width:64px; }
+.rc-window-heading { display:inline-flex; align-items:center; justify-content:flex-end; gap:3px; border:1px solid var(--border); border-radius:5px; padding:4px 5px; background:var(--bg); cursor:text; }
+.rc-window-heading:focus-within { border-color:var(--accent); box-shadow:0 0 0 2px #ff462a15; }
+.rc-window-heading input { width:34px; min-width:0; padding:0; border:0; outline:0; text-align:right; background:transparent; color:var(--text); font:inherit; font-weight:600; appearance:textfield; -moz-appearance:textfield; }
+.rc-window-heading input::-webkit-inner-spin-button, .rc-window-heading input::-webkit-outer-spin-button { -webkit-appearance:none; margin:0; }
+.rc-corr-window-unit { color:var(--muted); font-size:10px; }
+.rc-window-heading:has(input[aria-invalid=true]) { border-color:#a52020; }

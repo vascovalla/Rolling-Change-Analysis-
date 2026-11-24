@@ -138,7 +138,7 @@
   }
 
   function rollingCorrelation(left, right, period) {
-    if (!Number.isInteger(period) || period < 2 || period > 500) throw new RangeError('Correlation needs 2–500 shared trading days.');
+    if (!Number.isInteger(period) || period < 2 || period > 2000) throw new RangeError('Correlation needs 2–2,000 shared trading days.');
     const other = new Map(right.map(row => [row.date, row.value]));
     const shared = left.filter(row => Number.isFinite(row.value) && Number.isFinite(other.get(row.date)));
     const returns = [];
@@ -173,9 +173,19 @@
       return {date:row.date, value};
     });
   }
-  function correlationSummary(left, right, from, to) {
-    return [21,63,126].map(days => {
-      const rows = rollingCorrelation(left, right, days).filter(row => row.date >= from && row.date <= to);
+  const CORRELATION_UNITS = {d:1,w:5,m:21,y:252};
+  function correlationWindowSpecs(unit, counts) {
+    if (!Object.hasOwn(CORRELATION_UNITS,unit) || !Array.isArray(counts) || counts.length!==3) throw new RangeError('Choose three valid correlation windows.');
+    const maximum=Math.floor(2000/CORRELATION_UNITS[unit]);
+    if (counts.some(count=>!Number.isInteger(count) || count<1 || count>maximum)) throw new RangeError('Enter whole numbers from 1 to '+maximum+'.');
+    return counts.map(count=>({label:count+unit.toUpperCase(),days:count*CORRELATION_UNITS[unit]}));
+  }
+  function correlationSummary(left, right, from, to, windows = [21,63,126]) {
+    return windows.map(days => {
+      if (!Number.isInteger(days) || days<1 || days>2000) throw new RangeError('Choose 1–2,000 shared trading days.');
+      const rightDates=days===1 ? new Set(right.filter(row=>Number.isFinite(row.value)).map(row=>row.date)) : null;
+      const allRows=days===1 ? left.filter(row=>Number.isFinite(row.value) && rightDates.has(row.date)).map(row=>({date:row.date,value:null})) : rollingCorrelation(left,right,days);
+      const rows = allRows.filter(row => row.date >= from && row.date <= to);
       const last = rows.at(-1), sample = rows.filter(row => row.value !== null);
       const latest = last?.value ?? null;
       // Treat floating-point noise as ties rather than ranking identical correlations.
@@ -200,10 +210,11 @@
     });
   }
   // Export pure calculations for deterministic tests without a browser or live feed.
-  if (typeof module !== 'undefined' && module.exports) module.exports = { canonical, shifted, normalize, rolling, percentile, summary, priceOverlay, rollingCorrelation, percentileColor, forwardFill, correlationSummary, drawdown, dataRangeFor, summaryRangeFor };
+  if (typeof module !== 'undefined' && module.exports) module.exports = { canonical, shifted, normalize, rolling, percentile, summary, priceOverlay, rollingCorrelation, percentileColor, forwardFill, correlationSummary, drawdown, dataRangeFor, summaryRangeFor, correlationWindowSpecs };
   if (!root.document) return;
   const $ = id => document.getElementById('rc-' + id);
   let selected = [], history = {}, charts = [], initialized = false, matches = [], active = -1, generation = 0, controller, range = '5y', loadedRange = null, reusableRange = null, restoredDates = null;
+  let corrSummaryUnit='m', corrSummaryCounts={d:[1,3,6],w:[1,3,6],m:[1,3,6],y:[1,3,6]}, corrSummaryInvalid=false, requestedCorrelationDays=0, pendingSummaryHistory=false;
   const colors = ['#4e79a7', '#f28e2b', '#59a14f', '#e15759', '#b07aa1', '#76b7b2', '#edc949', '#af7aa1'];
   const text = (tag, content, cls) => { const e = document.createElement(tag); e.textContent = content; if (cls) e.className = cls; return e; };
   const zeroBaseline = { id: 'rcZeroBaseline', afterDraw(chart) {
@@ -271,8 +282,8 @@
     if (!Number.isInteger(value) || value < 2 || value > 500) throw new RangeError('Choose 2–500 shared trading days for correlation.');
     return value;
   }
-  function validSettings() {
-    try { periodValue('first'); periodValue('second'); correlationPeriod(); return true; }
+  function validSettings(includeSummary = true) {
+    try { periodValue('first'); periodValue('second'); correlationPeriod(); if(includeSummary && corrSummaryInvalid) throw new RangeError('Choose valid correlation summary windows.'); return true; }
     catch (error) { $('status').textContent = error.message; return false; }
   }
   function syncCustomControls() {
@@ -281,15 +292,15 @@
   }
   function save() {
     const customPeriods = Object.fromEntries(['first','second'].map(id => [id,{count:$(id+'-count').value,unit:$(id+'-unit').value}]));
-    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ selected, range, summaryPeriod:$('summary-period').value, from: $('from').value, to: $('to').value, first: $('first').value, second: $('second').value, customPeriods, correlationPeriod:$('correlation-period').value, correlationCount:$('correlation-count').value, hiddenPairs:[...hiddenPairs], mode: changeMode, axes: $('axes').value, priceScale: priceScaleChoice })); } catch (_) {}
+    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ selected, range, summaryPeriod:$('summary-period').value, corrSummaryUnit, corrSummaryCounts, from: $('from').value, to: $('to').value, first: $('first').value, second: $('second').value, customPeriods, correlationPeriod:$('correlation-period').value, correlationCount:$('correlation-count').value, hiddenPairs:[...hiddenPairs], mode: changeMode, axes: $('axes').value, priceScale: priceScaleChoice })); } catch (_) {}
   }
   function invalidate() {
     generation++; if (controller) controller.abort();
     $('summary-tables').replaceChildren();
-    $('correlation-summary').replaceChildren(); $('correlation-summary').removeAttribute('title');
+    clearCorrelationTables(); $('correlation-summary').removeAttribute('title');
     $('summary-period').title = ''; $('run').title = '';
     $('price-note').textContent = ''; $('price-note').dataset.warning = '';
-    history = {}; loadedRange = null; reusableRange = null; destroy(); $('results').classList.add('rc-results-empty'); updateTitles(); $('run').disabled = false; $('cancel').hidden = true;
+    history = {}; loadedRange = null; reusableRange = null; pendingSummaryHistory=false; destroy(); $('results').classList.add('rc-results-empty'); updateTitles(); $('run').disabled = false; $('cancel').hidden = true;
     $('status').textContent = selected.length ? 'Ready. Select Analyze to use saved prices and fill missing dates.' : 'Select tickers to view rolling change analysis';
   }
   function renderSuggestions(q, items, allowDirect = false) {
@@ -388,25 +399,24 @@
       card.append(table); container.append(card);
     }
   }
+  function clearCorrelationTables() {
+    $('correlation-tables').querySelectorAll('tbody').forEach(body=>body.replaceChildren());
+  }
   function drawCorrelationSummary(from, to) {
-    const container = $('correlation-summary'); container.replaceChildren(); container.removeAttribute('title');
-    container.append(text('h3', 'Correlation summary'));
+    const container = $('correlation-tables'); clearCorrelationTables(); $('correlation-summary').removeAttribute('title');
+    if(corrSummaryInvalid) return;
+    const specs=correlationWindowSpecs(corrSummaryUnit,corrSummaryCounts[corrSummaryUnit]);
     const pairs = [];
     for (let i=0; i<selected.length; i++) {
       for (let j=i+1; j<selected.length; j++) {
-        pairs.push({left:selected[i], right:selected[j], periods:correlationSummary(history[selected[i]] || [], history[selected[j]] || [], from, to)});
+        pairs.push({left:selected[i], right:selected[j], periods:correlationSummary(history[selected[i]] || [], history[selected[j]] || [], from, to,specs.map(window=>window.days))});
       }
     }
-    if (!pairs.length) {
-      container.append(text('p', 'Select at least two tickers.', 'rc-hint')); return;
-    }
+    if (!pairs.length) return;
     for (const ranked of [false,true]) {
-      const table = document.createElement('table'); table.className = 'rc-correlation-table';
-      table.setAttribute('aria-label', ranked ? 'Correlation historical percentiles' : 'Latest correlations');
-      const caption = table.createCaption(); caption.textContent = ranked ? 'Historical percentile' : 'Current correlation';
-      const head = table.createTHead().insertRow();
-      ['Ticker','Ticker 2','1M','3M','6M'].forEach(label => { const th=text('th',label); th.scope='col'; head.append(th); });
-      const body=table.createTBody();
+      const table=container.querySelectorAll('table')[ranked?1:0];
+      if(ranked) table.querySelectorAll('[data-corr-period-label]').forEach((cell,index)=>{cell.textContent=specs[index].label;});
+      const body=table.tBodies[0];
       for (const pair of pairs) {
         const row=body.insertRow();
         row.append(text('td',pair.left),text('td',pair.right));
@@ -414,20 +424,51 @@
           const value = ranked ? period.percentile : period.latest;
           const cell=text('td',value===null ? '—' : ranked ? String(Math.round(value)) : value.toFixed(2));
           cell.title = 'As of '+(period.date || '—')+'; '+period.days+' shared trading days. '+
+            (period.days===1 ? 'Pearson correlation needs at least two paired returns. ' : '')+
             (period.count ? 'Percentile history: '+period.sampleFrom+' to '+period.sampleTo+'; '+period.count+' valid daily correlations.' : 'Insufficient shared history or constant returns.')+
             ' Percentiles use average ranks for ties; at least two readings are required.';
           if (ranked) { cell.style.backgroundColor=percentileColor(value); cell.style.color=percentileTextColor(value); }
           row.append(cell);
         }
       }
-      const scroll=text('div','','rc-table-scroll'); scroll.append(table); container.append(scroll);
     }
     const dates=pairs.map(pair=>pair.periods[0].date).filter(Boolean).sort();
     const samples=pairs.flatMap(pair=>pair.periods).filter(period=>period.count);
     const sampleDates=samples.flatMap(period=>[period.sampleFrom,period.sampleTo]).sort();
     const dateLabel=dates.length ? (dates[0]===dates.at(-1) ? dates[0] : dates[0]+' to '+dates.at(-1)) : '—';
     const historyLabel=sampleDates.length ? sampleDates[0]+' to '+sampleDates.at(-1) : 'No valid readings';
-    container.title='As of '+dateLabel+'. Percentile history: '+historyLabel+'. Summary range: '+from+' to '+to+'.';
+    $('correlation-summary').title='As of '+dateLabel+'. Percentile history: '+historyLabel+'. Summary range: '+from+' to '+to+'.';
+  }
+  function updateSummaryColumnLabels() {
+    const specs=correlationWindowSpecs(corrSummaryUnit,corrSummaryCounts[corrSummaryUnit]);
+    document.querySelectorAll('.rc-corr-window-unit').forEach(label=>{label.textContent=corrSummaryUnit.toUpperCase();});
+    $('correlation-tables').querySelectorAll('[data-corr-period-label]').forEach((cell,index)=>{cell.textContent=specs[index].label;});
+  }
+  function syncSummaryWindowControls() {
+    document.querySelectorAll('[data-corr-summary-unit]').forEach(button=>{
+      const active=button.dataset.corrSummaryUnit===corrSummaryUnit;
+      button.classList.toggle('active',active); button.setAttribute('aria-pressed',String(active));
+    });
+    corrSummaryCounts[corrSummaryUnit].forEach((count,index)=>{
+      const input=$('corr-summary-count-'+index); input.value=count; input.max=Math.floor(2000/CORRELATION_UNITS[corrSummaryUnit]); input.setAttribute('aria-invalid','false');
+    });
+    updateSummaryColumnLabels();
+    corrSummaryInvalid=false; $('corr-summary-error').hidden=true;
+  }
+  function updateSummaryWindows() {
+    const counts=[0,1,2].map(index=>Number($('corr-summary-count-'+index).value));
+    try { correlationWindowSpecs(corrSummaryUnit,counts); }
+    catch(error) {
+      corrSummaryInvalid=true; pendingSummaryHistory=false; [0,1,2].forEach(index=>{const input=$('corr-summary-count-'+index);input.setAttribute('aria-invalid',String(!input.validity.valid || !input.value));}); $('corr-summary-error').textContent=error.message; $('corr-summary-error').hidden=false;
+      clearCorrelationTables(); $('correlation-summary').removeAttribute('title'); return;
+    }
+    corrSummaryCounts[corrSummaryUnit]=counts; [0,1,2].forEach(index=>$('corr-summary-count-'+index).setAttribute('aria-invalid','false')); corrSummaryInvalid=false; $('corr-summary-error').hidden=true;
+    updateSummaryColumnLabels(); save(); drawSummaries();
+    const needed=Math.max(...correlationWindowSpecs(corrSummaryUnit,counts).map(window=>window.days));
+    if(loadedRange && selected.length>1 && needed>requestedCorrelationDays) {
+      if($('run').disabled) pendingSummaryHistory=true;
+      else analyze();
+    }
   }
   function drawSummaries() {
     if (!loadedRange) return;
@@ -450,7 +491,7 @@
     }}));
   }
   function draw() {
-    if (!validSettings()) return;
+    if (!validSettings(false)) return;
     destroy();
     $('results').classList.remove('rc-results-empty');
     const today = new Date().toISOString().slice(0, 10);
@@ -583,7 +624,8 @@
     if (!isoDate(from) || !isoDate(to) || from > to || to > today) { $('status').textContent = 'Choose a valid date range ending today or earlier.'; return; }
     const requestedRange = dataRangeFor(range,from,to,today);
     const dataFrom = requestedRange.from;
-    const correlationLookback = new Date(+isoDate(dataFrom) - (Math.max(correlationPeriod(),126)+1)*3*86400000).toISOString().slice(0,10);
+    const correlationDays=Math.max(correlationPeriod(),...correlationWindowSpecs(corrSummaryUnit,corrSummaryCounts[corrSummaryUnit]).map(window=>window.days));
+    const correlationLookback = new Date(Math.max(+isoDate(dataFrom)-(correlationDays+1)*3*86400000,+isoDate(to)-4000*86400000)).toISOString().slice(0,10);
     const earliest = [shifted(dataFrom, periodValue('first')), shifted(dataFrom, periodValue('second')), shifted(dataFrom, '1y'), ...(selected.length > 1 ? [correlationLookback] : [])].sort()[0];
     if ((+isoDate(to) - +isoDate(earliest)) / 86400000 > 4000) {
       $('status').textContent = 'This range plus its lookback exceeds 4,000 calendar days.'; return;
@@ -591,7 +633,7 @@
     // Keep the displayed cached charts while the server fills gaps.
     generation++; if (controller) controller.abort();
     const mine = generation; controller = new AbortController(); const signal = controller.signal;
-    loadedRange = requestedRange; reusableRange = null;
+    loadedRange = requestedRange; reusableRange = null; requestedCorrelationDays=correlationDays;
     const wanted = selected.slice(), failures = []; $('run').disabled = true; $('cancel').hidden = false;
     save();
     if (Object.values(history).some(rows => rows.length)) draw();
@@ -653,13 +695,17 @@
         short.length ? 'Insufficient rolling history: '+short.join(', ')+'.' : '',
         ...errors
       ].filter(Boolean).join(' ');
-    } finally { if (mine === generation) { $('run').disabled = false; $('cancel').hidden = true; updatePriceNote(); } }
+    } finally { if (mine === generation) { $('run').disabled = false; $('cancel').hidden = true; updatePriceNote(); if(pendingSummaryHistory && !corrSummaryInvalid){pendingSummaryHistory=false; updateSummaryWindows();} } }
   }
   root.rcInit = function () {
     if (initialized) { charts.forEach(c => c.resize()); return; } initialized = true;
     try {
       const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null');
       if (saved) {
+        if(Object.hasOwn(CORRELATION_UNITS,saved.corrSummaryUnit)) corrSummaryUnit=saved.corrSummaryUnit;
+        for(const unit of Object.keys(CORRELATION_UNITS)) {
+          try {correlationWindowSpecs(unit,saved.corrSummaryCounts?.[unit]); corrSummaryCounts[unit]=saved.corrSummaryCounts[unit].slice();} catch(_) {}
+        }
         if (['1y','2y','5y'].includes(saved.summaryPeriod)) $('summary-period').value = saved.summaryPeriod;
         if (['ytd','1m','3m','6m','1y','2y','3y','5y'].includes(saved.range)) range = saved.range;
         if (saved.range === 'custom' && isoDate(saved.from) && isoDate(saved.to) && saved.from <= saved.to) {
@@ -704,6 +750,11 @@
     });
     syncCustomControls(); paintChips(); updateTitles();
     $('summary-period').onchange = () => { save(); drawSummaries(); };
+    syncSummaryWindowControls();
+    document.querySelectorAll('[data-corr-summary-unit]').forEach(button=>{button.onclick=()=>{
+      corrSummaryUnit=button.dataset.corrSummaryUnit; syncSummaryWindowControls(); updateSummaryWindows();
+    };});
+    [0,1,2].forEach(index=>{$('corr-summary-count-'+index).onchange=updateSummaryWindows;});
     $('search').onpaste = e => {
       const raw = e.clipboardData.getData('text');
       if (!/[,;\n\t]/.test(raw)) return;
@@ -761,7 +812,7 @@
       syncCustomControls(); save(); redrawCorrelation();
     }; });
     $('cancel').onclick = () => {
-      generation++; if (controller) controller.abort();
+      generation++; pendingSummaryHistory=false; if (controller) controller.abort();
       $('run').disabled = false; $('cancel').hidden = true;
       $('status').textContent = 'Update cancelled. Saved prices remain visible.';
       updatePriceNote();
