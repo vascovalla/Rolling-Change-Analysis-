@@ -47,7 +47,7 @@ The Price header groups the display controls together: **Price scale** (Price / 
 
 Use the controls beside the Price chart: **Price**, **% Change**, **Z-score**. One selected instrument defaults to native price; multiple instruments default to % Change. An explicit choice is saved in this browser.
 
-% Change uses the earliest shared actual closing date with positive baseline prices inside the displayed range. Both a $1,000-to-$1,100 move and a $10-to-$11 move become 0%-to-10%. Points before the shared start stay gaps. Instruments without a positive starting price remain gaps; if the available instruments have no common start, the chart explains why normalization is unavailable.
+% Change uses each asset's own first actual positive closing price inside the displayed range: `(price / that asset's starting price - 1) * 100`. Both a $1,000-to-$1,100 move and a $10-to-$11 move become 0%-to-10%. A newer asset starts at 0% on its own first available date; it does not move the start dates or change returns for older assets. There is no shared-start-date requirement. Dates before an asset's baseline stay blank. Assets without a positive starting price stay blank. The price tooltip shows each asset's baseline date.
 
 Z-score uses the trailing 60 actual closes, including the current close, and population standard deviation: `(price - mean) / SD`. It never uses future prices. Fewer than 60 observations or zero SD produce gaps. Chart labels omit explanatory notes and axis IDs. Tooltips show only the ticker and plotted value. Axis names remain ticker-only across all scale modes. Scale changes use loaded prices, with no extra provider request. Rolling-change charts and summary calculations remain independent; their default mode is percentage change.
 

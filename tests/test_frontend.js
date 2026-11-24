@@ -70,7 +70,7 @@ async function ui() {
   const origin = `http://127.0.0.1:${server.address().port}`;
   const calls = [], searches = [], pageErrors = [], unexpected = [];
   let browser;
-  let fail = false, refreshing = false, hold = false, catalogFail = false, stale = false, boundary = false, gaps = false, nvdaCold = false;
+  let fail = false, refreshing = false, hold = false, catalogFail = false, stale = false, boundary = false, gaps = false, nvdaCold = false, lateListing = false;
   let heldHistory = [], heldCatalog = [];
   const fixture = { dates: [], last: [] };
   for (let d = new Date('2024-12-30T00:00:00Z'), i = 0; d <= new Date('2026-10-26T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 1), i++) {
@@ -97,7 +97,7 @@ async function ui() {
       }
       if (url.pathname !== '/api/history') { unexpected.push(url.pathname); await route.abort(); return; }
       calls.push(url);
-      const snapshot = { fail, refreshing, boundary, nvdaCold };
+      const snapshot = { fail, refreshing, boundary, nvdaCold, lateListing };
       if (hold) await new Promise(resolve => heldHistory.push(resolve));
       if (snapshot.fail) { await reply(route,{error:'Provider offline'},503).catch(() => {}); return; }
       const data = {};
@@ -106,7 +106,7 @@ async function ui() {
         const full = snapshot.boundary ? { dates:boundaryRows.map(r=>r.date), last:boundaryRows.map(r=>r.value) } : {dates:fixture.dates,last:fixture.last.map(v=>v*(ticker==='SPX Index'?10:ticker==='700 HK Equity'?0.01:1))};
         const from = url.searchParams.get('from'), to = url.searchParams.get('to');
         const rows = full.dates.map((date,i)=>({date,value:full.last[i]}));
-        const visible = rows.filter(r=>r.date>=from && r.date<=to && !(gaps && ticker==='SPX Index' && r.date==='2026-09-15'));
+        const visible = rows.filter(r=>!(snapshot.lateListing && ticker==='MAGS US Equity' && r.date<'2026-01-05') && r.date>=from && r.date<=to && !(gaps && ticker==='SPX Index' && r.date==='2026-09-15'));
         const predecessor = rows.filter(r=>r.date<from).at(-1);
         if (url.searchParams.get('predecessor')==='1' && predecessor) visible.unshift(predecessor);
         data[ticker] = {dates:visible.map(r=>r.date),last:visible.map(r=>r.value)};
@@ -566,6 +566,20 @@ async function ui() {
     await page.click('#rc-clear-dates');
     assert.equal(await page.locator('.rc-correlation-history').count(),0,'correlation explanation footer is removed');
     assert.equal(await page.locator('#rc-correlation-summary').textContent().then(t=>t.includes('21 / 63 / 126')),false,'window explanation is removed');
+    lateListing=true;
+    await page.click('#rc-clear'); await paste('AAPL US Equity\nMAGS US Equity');
+    await page.click('[data-rc-price-scale=pct]'); await analyze();
+    const independentStarts=await page.evaluate(()=>{
+      const chart=Chart.getChart(document.getElementById('rc-chart-price'));
+      return chart.data.datasets.map(dataset=>({first:chart.data.labels[dataset.data.findIndex(Number.isFinite)],values:dataset.data,baseNote:chart.options.plugins.tooltip.callbacks.afterLabel({dataset})}));
+    });
+    assert.equal(independentStarts[0].first,fixture.dates[0],'older asset keeps all its displayed history');
+    assert.equal(independentStarts[1].first,'2026-01-05','newer asset starts at its own listing date');
+    assert.equal(independentStarts[0].values[0],0);
+    assert.match(independentStarts[0].baseNote,new RegExp(fixture.dates[0]));
+    assert.equal(independentStarts[1].baseNote,'From 2026-01-05');
+    await page.getByRole('button',{name:'Remove MAGS US Equity',exact:true}).click(); await analyze();
+    assert.deepEqual((await charts())[0].values,independentStarts[0].values,'removing a newer asset does not alter older asset returns');
     assert.deepEqual(unexpected,[]); assert.deepEqual(pageErrors,[]);
     assert.deepEqual([...served].sort(),[...allowed].sort());
     assert.ok(calls.every(url=>url.searchParams.get('predecessor')==='1'));

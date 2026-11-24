@@ -107,7 +107,7 @@
     const entries = Object.entries(prices);
     const visible = entries.map(([ticker, rows]) => [ticker, rows.filter(r => r.date >= from && r.date <= to)]);
     const series = Object.fromEntries(visible.map(([ticker, rows]) => [ticker, rows.map(r => ({ ...r, raw: r.value }))]));
-    if (scale === 'raw') return { series, anchorDate: null, warning: '' };
+    if (scale === 'raw') return { series, anchorDates: {}, warning: '' };
     if (scale === 'zscore') {
       for (const [ticker, rows] of entries) {
         series[ticker] = rows.map((row, i) => {
@@ -121,18 +121,22 @@
           return { date: row.date, raw: row.value, value: Number.isFinite(value) ? value : null };
         }).filter(r => r.date >= from && r.date <= to);
       }
-      return { series, anchorDate: null, warning: '' };
+      return { series, anchorDates: {}, warning: '' };
     }
 
-    const eligible = visible.filter(([, rows]) => rows.some(r => r.value > 0));
-    const positiveDates = eligible.map(([, rows]) => new Set(rows.filter(r => r.value > 0).map(r => r.date)));
-    const anchorDate = eligible.length ? eligible[0][1].find(r => r.value > 0 && positiveDates.every(dates => dates.has(r.date)))?.date || null : null;
+    const anchorDates = {}, missingBase = [];
     for (const [ticker, rows] of visible) {
-      const base = anchorDate ? rows.find(r => r.date === anchorDate && r.value > 0)?.value : null;
-      series[ticker] = rows.map(r => ({ date: r.date, raw: r.value, value: base && r.date >= anchorDate ? (r.value / base - 1) * 100 : null }));
+      const baseline = rows.find(row => Number.isFinite(row.value) && row.value > 0);
+      anchorDates[ticker] = baseline?.date || null;
+      if (rows.length && !baseline) missingBase.push(ticker);
+      series[ticker] = rows.map(row => {
+        const value = baseline && row.date >= baseline.date ? (row.value / baseline.value - 1) * 100 : null;
+        return {date:row.date,raw:row.value,value:Number.isFinite(value) ? value : null};
+      });
     }
-    return { series, anchorDate, warning: anchorDate ? '' : 'No common date with positive starting prices. Choose Price to see native values.' };
+    return {series,anchorDates,warning:missingBase.length ? 'No positive starting price for '+missingBase.join(', ')+'.' : ''};
   }
+
   function rollingCorrelation(left, right, period) {
     if (!Number.isInteger(period) || period < 2 || period > 500) throw new RangeError('Correlation needs 2–500 shared trading days.');
     const other = new Map(right.map(row => [row.date, row.value]));
@@ -533,7 +537,8 @@
           label: ctx => {
             const plotted = ctx.dataset.label + ': ' + Number(ctx.parsed.y).toLocaleString(undefined, { maximumFractionDigits: 4 }) + suffix;
             return plotted;
-          }
+          },
+          afterLabel:ctx=>panel===0 && scale==='pct' && overlay.anchorDates[ctx.dataset.label] ? 'From '+overlay.anchorDates[ctx.dataset.label] : ''
         } } },
         scales: { x: { ticks: { display:panel!==0,color: muted, maxTicksLimit: 7, maxRotation: 0 }, grid: { display: false } }, xNames:{axis:'x',position:'top',grid:{display:false,drawTicks:false},border:{display:false},ticks:{display:false},title:{display:true,text:' ',font:{size:10},padding:8}}, ...yAxes }
       } }));
