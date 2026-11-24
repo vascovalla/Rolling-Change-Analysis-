@@ -231,7 +231,7 @@
   if (typeof module !== 'undefined' && module.exports) module.exports = { canonical, shifted, normalize, rolling, percentile, summary, priceOverlay, rollingCorrelation, percentileColor, forwardFill, correlationSummary, drawdown, dataRangeFor, summaryRangeFor, correlationWindowSpecs, correlationPairs };
   if (!root.document) return;
   const $ = id => document.getElementById('rc-' + id);
-  let selected = [], history = {}, charts = [], initialized = false, matches = [], active = -1, generation = 0, controller, range = '5y', loadedRange = null, reusableRange = null, restoredDates = null;
+  let selected = [], history = {}, charts = [], initialized = false, matches = [], active = -1, generation = 0, controller, range = '5y', loadedRange = null, reusableRange = null, activeHistoryRange = null, restoredDates = null;
   let corrSummaryUnit='m', corrSummaryCounts={d:[1,3,6],w:[1,3,6],m:[1,3,6],y:[1,3,6]}, corrSummaryInvalid=false, requestedCorrelationDays=0, pendingSummaryHistory=false;
   const colors = ['#4e79a7', '#f28e2b', '#59a14f', '#e15759', '#b07aa1', '#76b7b2', '#edc949', '#af7aa1'];
   const text = (tag, content, cls) => { const e = document.createElement(tag); e.textContent = content; if (cls) e.className = cls; return e; };
@@ -341,7 +341,7 @@
     clearCorrelationTables(); $('correlation-summary').removeAttribute('title');
     $('summary-period').title = ''; $('correlation-summary-period').title = ''; $('run').title = '';
     $('price-note').textContent = ''; $('price-note').dataset.warning = '';
-    history = {}; loadedRange = null; reusableRange = null; pendingSummaryHistory=false; destroy(); $('results').classList.add('rc-results-empty'); updateTitles(); $('run').disabled = false; $('cancel').hidden = true;
+    history = {}; loadedRange = null; reusableRange = null; activeHistoryRange = null; pendingSummaryHistory=false; destroy(); $('results').classList.add('rc-results-empty'); updateTitles(); $('run').disabled = false; $('cancel').hidden = true;
     $('status').textContent = selected.length ? 'Ready. Select Analyze to use saved prices and fill missing dates.' : 'Select tickers to view rolling change analysis';
   }
   function renderSuggestions(q, items, allowDirect = false) {
@@ -651,6 +651,9 @@
       scales:{x:{ticks:{color:muted,maxTicksLimit:7,maxRotation:0},grid:{display:false}},y:{position:'right',min:-1,max:1,title:{display:true,text:'Correlation',color:muted},ticks:{color:muted,stepSize:.5},grid:{color:context=>context.tick?.value===0?'transparent':grid}}}
     }}));
   }
+  function coversChartRange(bounds, from, to) {
+    return bounds && bounds.from <= from && to <= bounds.to;
+  }
   async function analyze() {
     if (!validSettings()) return;
     const today = new Date().toISOString().slice(0, 10);
@@ -670,8 +673,10 @@
     // Keep the displayed cached charts while the server fills gaps.
     generation++; if (controller) controller.abort();
     const mine = generation; controller = new AbortController(); const signal = controller.signal;
-    loadedRange = requestedRange; reusableRange = null; requestedCorrelationDays=correlationDays;
+    loadedRange = requestedRange; activeHistoryRange = requestedRange; requestedCorrelationDays=correlationDays;
+    let answeredBatches = 0;
     const wanted = selected.slice(), failures = []; $('run').disabled = true; $('cancel').hidden = false;
+    $('status').textContent = 'Requesting prices…';
     save();
     if (Object.values(history).some(rows => rows.length)) draw();
     try {
@@ -690,15 +695,19 @@
             if (mine !== generation) return;
             let changed = false;
             batch.forEach(ticker => {
-              const rows = normalize(body.data[ticker] || {});
-              if ((rows.length || !history[ticker]) && JSON.stringify(rows) !== JSON.stringify(history[ticker])) { history[ticker] = rows; changed = true; }
+              const cached = history[ticker] || [];
+              const incoming = normalize(body.data[ticker] || {});
+              const combined = new Map(cached.map(row => [row.date, row]));
+              for (const row of incoming) combined.set(row.date, row);
+              const rows = [...combined.values()].sort((a,b) => a.date.localeCompare(b.date));
+              if (JSON.stringify(rows) !== JSON.stringify(history[ticker])) { history[ticker] = rows; changed = true; }
             });
             if (changed || !charts.length) draw();
             $('status').textContent = body.status === 'refreshing'
               ? 'Loading prices…'
               : '';
             if (body.status !== 'refreshing') {
-              failures.push(...(body.errors || [])); break;
+              answeredBatches++; failures.push(...(body.errors || [])); break;
             }
             if (!body.job || Date.now() - started > 600000) throw new Error('Price update is still running; saved prices remain visible. Select Analyze again shortly.');
             params.set('job', body.job);
@@ -716,23 +725,35 @@
       }
       if (mine !== generation) return;
       draw();
-      const missing = wanted.filter(t => !(history[t] || []).some(r => r.date >= from && r.date <= to));
+      const viewFrom = $('from').value, viewTo = $('to').value;
+      const missing = wanted.filter(t => !(history[t] || []).some(r => r.date >= viewFrom && r.date <= viewTo));
       const short = wanted.filter(t => {
         const rows = history[t] || [];
-        return rows.some(r => r.date >= from && r.date <= to) && [periodValue('first'), periodValue('second')].some(w => {
+        return rows.some(r => r.date >= viewFrom && r.date <= viewTo) && [periodValue('first'), periodValue('second')].some(w => {
           const values = rolling(rows, w, changeMode);
-          return !rows.some((r, i) => r.date >= from && r.date <= to && values[i] !== null);
+          return !rows.some((r, i) => r.date >= viewFrom && r.date <= viewTo && values[i] !== null);
         });
       });
-      if (!failures.length && !missing.length) reusableRange = requestedRange;
-      $('run').title = failures.join('\n');
       const errors=failures.filter(message=>!/^Price gaps remain for |^Some dates have no returned prices for /.test(message));
+      if (!errors.length && answeredBatches === Math.ceil(wanted.length / 100)) {
+        // Cache responses can cover a range even when the exchange has holidays
+        // or reports missing observations. Keep coverage from overlapping loads.
+        if (reusableRange && requestedRange.from <= reusableRange.to && reusableRange.from <= requestedRange.to) {
+          reusableRange = {
+            from: [reusableRange.from, requestedRange.from].sort()[0],
+            to: [reusableRange.to, requestedRange.to].sort().at(-1)
+          };
+        } else {
+          reusableRange = requestedRange;
+        }
+      }
+      $('run').title = failures.join('\n');
       $('status').textContent = [
         missing.length ? 'No prices: '+missing.join(', ')+'.' : '',
         short.length ? 'Insufficient rolling history: '+short.join(', ')+'.' : '',
         ...errors
       ].filter(Boolean).join(' ');
-    } finally { if (mine === generation) { $('run').disabled = false; $('cancel').hidden = true; updatePriceNote(); if(pendingSummaryHistory && !corrSummaryInvalid){pendingSummaryHistory=false; updateSummaryWindows();} } }
+    } finally { if (mine === generation) { activeHistoryRange = null; $('run').disabled = false; $('cancel').hidden = true; updatePriceNote(); if(pendingSummaryHistory && !corrSummaryInvalid){pendingSummaryHistory=false; updateSummaryWindows();} } }
   }
   root.rcInit = function () {
     if (initialized) { charts.forEach(c => c.resize()); return; } initialized = true;
@@ -783,9 +804,16 @@
       initial:{preset:range,...(restoredDates || resolveRange(range))},
       onChange:value=>{
         range=value.preset;
-        if (reusableRange && value.from>=reusableRange.from && value.to<=reusableRange.to && Object.values(history).some(rows=>rows.length)) {
-          draw(); save();
-        } else { invalidate(); save(); paintChips(); }
+        save();
+        // The first load still starts with Analyze. Subsequent changes use the
+        // dates already held in memory or request the expanded range.
+        if (!loadedRange) return;
+        if (coversChartRange(reusableRange,value.from,value.to) ||
+            coversChartRange(activeHistoryRange,value.from,value.to)) {
+          draw();
+        } else {
+          analyze();
+        }
       }
     });
     syncCustomControls(); paintChips(); updateTitles();
@@ -852,7 +880,7 @@
       syncCustomControls(); save(); redrawCorrelation();
     }; });
     $('cancel').onclick = () => {
-      generation++; pendingSummaryHistory=false; if (controller) controller.abort();
+      generation++; pendingSummaryHistory=false; activeHistoryRange=null; if (controller) controller.abort();
       $('run').disabled = false; $('cancel').hidden = true;
       $('status').textContent = 'Update cancelled. Saved prices remain visible.';
       updatePriceNote();

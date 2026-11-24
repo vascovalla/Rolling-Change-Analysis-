@@ -111,7 +111,10 @@ async function ui() {
         if (url.searchParams.get('predecessor')==='1' && predecessor) visible.unshift(predecessor);
         data[ticker] = {dates:visible.map(r=>r.date),last:visible.map(r=>r.value)};
       }
-      await reply(route,{ok:true,status:snapshot.refreshing && !url.searchParams.has('job') ? 'refreshing' : 'cached',job:'mock-job',data,errors:[]}).catch(() => {});
+      const polling = snapshot.refreshing && !url.searchParams.has('job');
+      const gapNotice = snapshot.refreshing && url.searchParams.has('job') && url.searchParams.get('from')<'2020-01-01';
+      await reply(route,{ok:true,status:polling ? 'refreshing' : gapNotice ? 'partial' : 'cached',job:'mock-job',data,
+        errors:gapNotice ? ['Price gaps remain for SPX Index; saved available prices. Missing dates will be checked again later.'] : []}).catch(() => {});
     });
     const page = await context.newPage();
     page.on('pageerror', e => pageErrors.push(e.message));
@@ -552,9 +555,23 @@ async function ui() {
     await page.waitForFunction(()=>document.getElementById('rc-status').textContent.includes('Loading prices'));
     await page.click('#rc-cancel'); refreshing=false;
     await page.click('[data-rc-range="2y"]');
-    assert.ok((await charts()).every(chart=>chart===null),'cancelled partial results are not treated as reusable five-year coverage');
-    assert.equal(await page.locator('#rc-summary-period').getAttribute('title'),'','invalidated summaries clear old sample dates');
-    await analyze();
+    assert.ok((await charts()).every(chart=>chart!==null),'cancelling a refresh preserves previously loaded charts');
+    const beforeExpansion=calls.length;
+    hold=true; refreshing=true;
+    await page.fill('#rc-from','2020-01-01');
+    await page.waitForFunction(()=>document.getElementById('rc-run').disabled);
+    assert.ok((await charts()).every(chart=>chart!==null),'existing prices stay visible during expansion');
+    assert.equal(calls.length,beforeExpansion+1,'wider custom range starts an automatic request');
+    assert.ok(calls.at(-1).searchParams.get('from')<'2020-01-01','wider request includes calculation lookback');
+    await page.click('[data-rc-range="2y"]');
+    assert.equal(calls.length,beforeExpansion+1,'narrowing during expansion reuses loaded prices without another request');
+    hold=false; heldHistory.splice(0).forEach(resolve=>resolve());
+    await ready(); refreshing=false;
+    assert.equal(calls.length,beforeExpansion+2,'expanded range polls its existing gap-fill job');
+    assert.ok(calls.at(-1).searchParams.has('job'));
+    await page.fill('#rc-from','2020-02-01');
+    await page.locator('#rc-from').dispatchEvent('change');
+    assert.equal(calls.length,beforeExpansion+2,'a completed range with a gap notice still redraws from memory');
     await page.click('#rc-clear'); await paste('AAPL US Equity\nNVDA US Equity');
     await page.click('[data-rc-price-scale=raw]'); await page.selectOption('#rc-axes','separate');
     nvdaCold=true; refreshing=true;
@@ -578,6 +595,7 @@ async function ui() {
     assert.match(await page.textContent('#rc-price-note'),/NVDA US Equity.*Select Analyze/,'cancelled missing series stops showing a loading message');
     assert.equal((await page.textContent('#rc-price-note')).includes('Loading prices'),false);
     await page.fill('#rc-from','2026-11-20'); await page.fill('#rc-to','2026-01-01');
+    await ready();
     const invalidDateFetches=calls.length; await analyze();
     assert.equal(calls.length,invalidDateFetches,'reversed custom dates do not fetch');
     await page.click('#rc-clear-dates');
