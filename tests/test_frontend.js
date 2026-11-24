@@ -219,7 +219,7 @@ async function ui() {
 
     await page.fill('#rc-from','2026-01-01'); await page.fill('#rc-to','2026-10-26');
     await analyze();
-    assert.match(await page.textContent('#rc-status'),/Saved prices loaded/);
+    assert.equal(await page.textContent('#rc-status'),'','successful loads have no status description');
     assert.equal(calls[0].pathname,'/api/history');
     assert.equal(calls[0].searchParams.get('predecessor'),'1');
     assert.equal(calls[0].searchParams.get('from'),'2024-12-16');
@@ -268,7 +268,7 @@ async function ui() {
     assert.deepEqual(await page.locator('.rc-correlation-table').first().locator('thead th').allTextContents(),['Ticker','Ticker 2','1M','3M','6M']);
     assert.ok((await page.locator('.rc-correlation-table').first().locator('tbody tr').first().locator('td').allTextContents()).slice(2).every(v=>Number(v)===1),'fixed horizon correlations show current values');
     assert.ok((await page.locator('.rc-correlation-table').last().locator('tbody tr').first().locator('td').allTextContents()).slice(2).every(v=>v==='50'),'identical correlations rank at the median rather than numerical noise');
-    assert.match(await page.locator('.rc-correlation-history').textContent(),/Percentile history: \d{4}-\d{2}-\d{2} to \d{4}-\d{2}-\d{2}/);
+    assert.match(await page.locator('#rc-correlation-summary').getAttribute('title'),/Percentile history: \d{4}-\d{2}-\d{2} to \d{4}-\d{2}-\d{2}/);
     assert.match(await page.locator('.rc-correlation-table').last().locator('tbody td').nth(2).getAttribute('title'),/valid daily correlations/);
     const correlationLayout=await page.evaluate(()=>{
       const chart=document.querySelector('.rc-correlation-chart').getBoundingClientRect(), table=document.getElementById('rc-correlation-summary').getBoundingClientRect();
@@ -390,14 +390,14 @@ async function ui() {
 
     // Cache-first job polling displays charts while still refreshing.
     refreshing = true; const beforePoll = calls.length; await page.click('#rc-run');
-    await page.waitForFunction(() => document.getElementById('rc-status').textContent.includes('filling missing dates'));
+    await page.waitForFunction(() => document.getElementById('rc-status').textContent.includes('Loading prices'));
     assert.ok((await charts())[0].values.some(v=>v!==null));
     await ready(); refreshing = false;
     assert.equal(calls.length-beforePoll,2); assert.equal(calls.at(-1).searchParams.get('job'),'mock-job');
 
     // Cancelling during the poll delay prevents the next job request.
     refreshing = true; const beforeCancelPoll = calls.length; await page.click('#rc-run');
-    await page.waitForFunction(() => document.getElementById('rc-status').textContent.includes('filling missing dates'));
+    await page.waitForFunction(() => document.getElementById('rc-status').textContent.includes('Loading prices'));
     await page.click('#rc-cancel'); await page.waitForTimeout(1650); refreshing = false;
     assert.equal(calls.length-beforeCancelPoll,1,'cancel removes the pending poll timer');
     assert.match(await page.textContent('#rc-status'),/cancelled/);
@@ -520,9 +520,9 @@ async function ui() {
     await page.selectOption('#rc-summary-period','1y');
     const shortCount=Number((await page.locator('.rc-summary-table tbody td').nth(1).getAttribute('title')).match(/^\d+/)[0]);
     assert.ok(shortCount<fullCount,'one-year percentile uses fewer readings than five-year history');
-    assert.ok((await page.locator('#rc-summary-range-note').textContent()).includes(shifted(new Date().toISOString().slice(0,10),'1y')));
+    assert.ok((await page.locator('#rc-summary-period').getAttribute('title')).includes(shifted(new Date().toISOString().slice(0,10),'1y')));
     await page.selectOption('#rc-summary-period','2y');
-    assert.ok((await page.locator('.rc-correlation-history').textContent()).includes(shifted(new Date().toISOString().slice(0,10),'2y')),'correlation percentiles use the same summary period');
+    assert.ok((await page.locator('#rc-correlation-summary').getAttribute('title')).includes(shifted(new Date().toISOString().slice(0,10),'2y')),'correlation percentiles use the same summary period');
     await page.selectOption('#rc-summary-period','5y');
     assert.equal(await page.evaluate(()=>window.featureCharts.every((chart,index)=>chart===Chart.getChart(document.getElementById('rc-chart-'+['price','first','second','correlation','drawdown'][index])))),true,'summary controls do not recreate charts');
     assert.equal(calls.length,featureFetches,'summary periods use loaded prices');
@@ -535,17 +535,17 @@ async function ui() {
     assert.equal(calls.at(-1).searchParams.get('from'),new Date(Date.parse(shifted(new Date().toISOString().slice(0,10),'5y'))-381*86400000).toISOString().slice(0,10),'three-year chart still fetches five years plus warm-up');
     refreshing=true;
     await page.click('#rc-run');
-    await page.waitForFunction(()=>document.getElementById('rc-status').textContent.includes('filling missing dates'));
+    await page.waitForFunction(()=>document.getElementById('rc-status').textContent.includes('Loading prices'));
     await page.click('#rc-cancel'); refreshing=false;
     await page.click('[data-rc-range="2y"]');
     assert.ok((await charts()).every(chart=>chart===null),'cancelled partial results are not treated as reusable five-year coverage');
-    assert.equal(await page.textContent('#rc-summary-range-note'),'','invalidated summaries clear old sample dates');
+    assert.equal(await page.locator('#rc-summary-period').getAttribute('title'),'','invalidated summaries clear old sample dates');
     await analyze();
     await page.click('#rc-clear'); await paste('AAPL US Equity\nNVDA US Equity');
     await page.click('[data-rc-price-scale=raw]'); await page.selectOption('#rc-axes','separate');
     nvdaCold=true; refreshing=true;
     await page.click('#rc-run');
-    await page.waitForFunction(()=>document.getElementById('rc-status').textContent.includes('filling missing dates'));
+    await page.waitForFunction(()=>document.getElementById('rc-status').textContent.includes('Loading prices'));
     const coldNvda=await page.evaluate(()=>{const c=Chart.getChart(document.getElementById('rc-chart-price'));return {empty:c.data.datasets[1].data.every(v=>v===null),axis:c.options.scales.y1.display,note:document.getElementById('rc-price-note').textContent};});
     assert.equal(coldNvda.empty,true); assert.equal(coldNvda.axis,false,'missing NVDA data has no misleading 0–1 axis');
     assert.match(coldNvda.note,/NVDA US Equity.*Loading prices/);
@@ -556,7 +556,7 @@ async function ui() {
     assert.ok(loadedNvda.leftError<2 && loadedNvda.rightError<2,'Price and drawdown share the same date positions');
     await page.click('#rc-clear'); await paste('AAPL US Equity\nNVDA US Equity'); nvdaCold=true; refreshing=true;
     await page.click('#rc-run');
-    await page.waitForFunction(()=>document.getElementById('rc-status').textContent.includes('filling missing dates'));
+    await page.waitForFunction(()=>document.getElementById('rc-status').textContent.includes('Loading prices'));
     await page.click('#rc-cancel'); refreshing=false; nvdaCold=false;
     assert.match(await page.textContent('#rc-price-note'),/NVDA US Equity.*Select Analyze/,'cancelled missing series stops showing a loading message');
     assert.equal((await page.textContent('#rc-price-note')).includes('Loading prices'),false);
@@ -564,6 +564,8 @@ async function ui() {
     const invalidDateFetches=calls.length; await analyze();
     assert.equal(calls.length,invalidDateFetches,'reversed custom dates do not fetch');
     await page.click('#rc-clear-dates');
+    assert.equal(await page.locator('.rc-correlation-history').count(),0,'correlation explanation footer is removed');
+    assert.equal(await page.locator('#rc-correlation-summary').textContent().then(t=>t.includes('21 / 63 / 126')),false,'window explanation is removed');
     assert.deepEqual(unexpected,[]); assert.deepEqual(pageErrors,[]);
     assert.deepEqual([...served].sort(),[...allowed].sort());
     assert.ok(calls.every(url=>url.searchParams.get('predecessor')==='1'));

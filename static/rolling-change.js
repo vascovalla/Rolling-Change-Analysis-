@@ -282,8 +282,8 @@
   function invalidate() {
     generation++; if (controller) controller.abort();
     $('summary-tables').replaceChildren();
-    $('correlation-summary').replaceChildren();
-    $('summary-range-note').textContent = '';
+    $('correlation-summary').replaceChildren(); $('correlation-summary').removeAttribute('title');
+    $('summary-period').title = ''; $('run').title = '';
     $('price-note').textContent = ''; $('price-note').dataset.warning = '';
     history = {}; loadedRange = null; reusableRange = null; destroy(); $('results').classList.add('rc-results-empty'); updateTitles(); $('run').disabled = false; $('cancel').hidden = true;
     $('status').textContent = selected.length ? 'Ready. Select Analyze to use saved prices and fill missing dates.' : 'Select tickers to view rolling change analysis';
@@ -364,7 +364,7 @@
       const result = summary(history[ticker] || [], from, to, mode);
       const card = text('section', '', 'rc-summary-card');
       card.append(text('h4', ticker));
-      card.append(text('p', result.date ? 'As of ' + result.date : 'No prices in selected range', 'rc-hint'));
+      card.title = result.date ? 'As of ' + result.date : 'No prices in selected range';
       const table = document.createElement('table'); table.className = 'rc-summary-table';
       table.setAttribute('aria-label', ticker + ' rolling price change summary');
       const head = table.createTHead().insertRow();
@@ -385,9 +385,8 @@
     }
   }
   function drawCorrelationSummary(from, to) {
-    const container = $('correlation-summary'); container.replaceChildren();
+    const container = $('correlation-summary'); container.replaceChildren(); container.removeAttribute('title');
     container.append(text('h3', 'Correlation summary'));
-    container.append(text('p', '1M / 3M / 6M = 21 / 63 / 126 shared trading days.', 'rc-hint'));
     const pairs = [];
     for (let i=0; i<selected.length; i++) {
       for (let j=i+1; j<selected.length; j++) {
@@ -424,13 +423,13 @@
     const sampleDates=samples.flatMap(period=>[period.sampleFrom,period.sampleTo]).sort();
     const dateLabel=dates.length ? (dates[0]===dates.at(-1) ? dates[0] : dates[0]+' to '+dates.at(-1)) : '—';
     const historyLabel=sampleDates.length ? sampleDates[0]+' to '+sampleDates.at(-1) : 'No valid readings';
-    container.append(text('p','As of '+dateLabel+'. Percentile history: '+historyLabel+'. Summary range: '+from+' to '+to+'. Hover a value for its exact sample dates and count.', 'rc-hint rc-correlation-history'));
+    container.title='As of '+dateLabel+'. Percentile history: '+historyLabel+'. Summary range: '+from+' to '+to+'.';
   }
   function drawSummaries() {
     if (!loadedRange) return;
     const sample = summaryRangeFor(loadedRange, $('summary-period').value);
     const counts = Object.values(history).flatMap(rows=>rows.filter(row=>row.date>=sample.from && row.date<=sample.to).map(row=>row.date)).sort();
-    $('summary-range-note').textContent = 'Sample: '+sample.from+' to '+sample.to+(counts.length ? ' · Available closes: '+counts[0]+' to '+counts.at(-1) : ' · No prices available');
+    $('summary-period').title = 'Sample: '+sample.from+' to '+sample.to+(counts.length ? ' · Available closes: '+counts[0]+' to '+counts.at(-1) : ' · No prices available');
     drawSummary(sample.from,sample.to,changeMode);
     drawCorrelationSummary(sample.from,sample.to);
   }
@@ -556,9 +555,7 @@
         datasets.push({label:left+' / '+right, _pairKey:key, data, hidden:hiddenPairs.has(key), borderColor:colors[index % colors.length], borderDash:index<colors.length?[]:[6,3+Math.floor(index/colors.length)], borderWidth:1.7, pointRadius:0, pointHitRadius:7, spanGaps:false});
     }
     }
-    $('correlation-note').textContent = selected.length < 2 ? 'Select at least two tickers to view their rolling correlation.' :
-      'Pearson correlation of percentage returns between shared closing dates; window = '+period+' shared trading days. Chart gaps carry the last value forward. Click a legend pair to hide or show it.' +
-      (hasValues ? '' : ' Insufficient shared history or constant returns: no correlation available. Select Analyze to load any additional history.');
+    $('correlation-note').textContent = selected.length >= 2 && !hasValues ? 'No correlation available. Select Analyze to load more history.' : '';
     charts.push(new Chart($('chart-correlation'), {type:'line', data:{labels,datasets}, plugins:[zeroBaseline], options:{
       responsive:true, maintainAspectRatio:false, animation:false, interaction:{mode:'index',intersect:false},
       plugins:{legend:{onClick:(_event,item,legend)=>{
@@ -614,8 +611,8 @@
             });
             if (changed || !charts.length) draw();
             $('status').textContent = body.status === 'refreshing'
-              ? 'Showing saved prices · filling missing dates · ' + Math.min(i + 100, wanted.length) + ' of ' + wanted.length + ' tickers…'
-              : 'Saved prices loaded.';
+              ? 'Loading prices…'
+              : '';
             if (body.status !== 'refreshing') {
               failures.push(...(body.errors || [])); break;
             }
@@ -644,10 +641,13 @@
         });
       });
       if (!failures.length && !missing.length) reusableRange = requestedRange;
-      $('status').textContent = (missing.length === wanted.length ? 'No prices available for the selected range.' : 'Saved prices loaded. Changes use calendar periods and the previous available close.')
-        + (missing.length ? ' No prices: ' + missing.join(', ') + '.' : '')
-        + (short.length ? ' Insufficient rolling history: ' + short.join(', ') + '.' : '')
-        + (failures.length ? ' ' + failures.join('; ') : '');
+      $('run').title = failures.join('\n');
+      const errors=failures.filter(message=>!/^Price gaps remain for |^Some dates have no returned prices for /.test(message));
+      $('status').textContent = [
+        missing.length ? 'No prices: '+missing.join(', ')+'.' : '',
+        short.length ? 'Insufficient rolling history: '+short.join(', ')+'.' : '',
+        ...errors
+      ].filter(Boolean).join(' ');
     } finally { if (mine === generation) { $('run').disabled = false; $('cancel').hidden = true; updatePriceNote(); } }
   }
   root.rcInit = function () {
