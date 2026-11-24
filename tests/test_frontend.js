@@ -57,10 +57,10 @@ async function ui() {
   const http = require('node:http');
   const { chromium } = require('playwright');
   const root = path.resolve(__dirname, '../static');
-  const allowed = new Set(['index.html', 'rolling-change.js', 'rolling-change.css', 'chart.min.js']);
+  const allowed = new Set(['index.html', 'rolling-change.js', 'rolling-change.css', 'chart.min.js', 'date-range-picker.js', 'date-range-picker.css']);
   const served = new Set();
   const server = http.createServer((req, res) => {
-    const name = new URL(req.url, 'http://localhost').pathname.slice(1) || 'index.html';
+    const name = new URL(req.url, 'http://localhost').pathname.slice(1).replace(/^static\//,'') || 'index.html';
     if (!allowed.has(name)) { res.writeHead(404); res.end(); return; }
     served.add(name);
     res.writeHead(200, {'Content-Type': name.endsWith('.js') ? 'application/javascript' : name.endsWith('.css') ? 'text/css' : 'text/html'});
@@ -117,12 +117,13 @@ async function ui() {
     page.on('pageerror', e => pageErrors.push(e.message));
     await page.goto(origin);
     await page.waitForFunction(() => document.getElementById('rc-to').max.length > 0);
-    assert.equal(await page.inputValue('#rc-from'),'','fresh calendars are blank');
+    assert.equal(await page.inputValue('#rc-from'),shifted(new Date().toISOString().slice(0,10),'5y'),'fresh picker defaults to five years');
     assert.equal(await page.inputValue('#rc-axes'),'separate','separate axes default');
     assert.equal(await page.locator('#rc-summary-note').count(),0,'summary explanation removed');
     assert.equal((await page.locator('body').textContent()).includes('Rolling change compares each close'),false,'bottom explanation removed');
     assert.deepEqual(await page.locator('#rc-correlation-period option').allTextContents(),['5 days','10 days','1 month','3 months','6 months','1 year','Custom…']);
-    assert.equal(await page.locator('#rc-settings .rc-ranges [data-rc-range=all]').count(),1,'period buttons share the settings row');
+    assert.equal(await page.locator('#rc-date-picker [data-rc-range="2y"]').count(),1,'shared picker offers two years');
+    assert.equal(await page.locator('#rc-date-picker [data-rc-range="3y"]').count(),1,'shared picker offers three years');
     assert.equal(await page.locator('[data-rc-range="18m"]').count(),0,'18M is a date fallback, not a button');
     const ready = () => page.waitForFunction(() => !document.getElementById('rc-run').disabled);
     const analyze = async () => { await page.click('#rc-run'); await ready(); };
@@ -183,8 +184,8 @@ async function ui() {
     assert.equal(await page.locator('#rc-chart-first').isVisible(),false);
     await page.click('[data-rc-range="1m"]');
     assert.equal(await page.inputValue('#rc-from'),shifted(new Date().toISOString().slice(0,10),'1m'));
-    await page.click('[data-rc-range="all"]');
-    assert.equal(await page.inputValue('#rc-from'),new Date(Date.parse(new Date().toISOString().slice(0,10))-2600*86400000).toISOString().slice(0,10));
+    await page.click('[data-rc-range="5y"]');
+    assert.equal(await page.inputValue('#rc-from'),shifted(new Date().toISOString().slice(0,10),'5y'));
 
     // Debounced server name search and remembered-catalog fallback.
     const beforeSearch = searches.length;
@@ -439,8 +440,8 @@ async function ui() {
     assert.equal(await page.locator('[data-rc-change-mode=abs]').getAttribute('aria-pressed'),'true','rolling mode survives reload');
     assert.equal(await page.inputValue('#rc-axes'),'same','axis choice persists on reload');
     assert.equal(await page.locator('[data-rc-price-scale=raw]').getAttribute('aria-pressed'),'true','explicit scale survives reload');
-    assert.equal(await page.inputValue('#rc-from'),'','reload calendars are blank');
-    assert.equal(await page.inputValue('#rc-to'),'','reload end calendar stays blank');
+    assert.equal(await page.inputValue('#rc-from'),'2026-01-05','custom date range survives reload');
+    assert.equal(await page.inputValue('#rc-to'),'2026-01-06','custom end date survives reload');
     assert.equal(await page.inputValue('#rc-first'),'1m');
     await page.evaluate(()=>{
       const key='jcap.rolling-analysis.settings.v1',settings=JSON.parse(localStorage.getItem(key));
@@ -450,9 +451,9 @@ async function ui() {
     assert.equal(await page.locator('[data-rc-price-scale=pct]').getAttribute('aria-pressed'),'true','old rebasing preferences migrate to returns');
     assert.equal(await page.locator('[data-rc-price-scale=rebase]').count(),0);
     await page.click('[data-rc-price-scale=raw]');
-    await page.click('[data-rc-range="all"]'); await analyze();
-    assert.equal(calls.at(-1).searchParams.get('from'),shifted(new Date(Date.parse(new Date().toISOString().slice(0,10))-2600*86400000).toISOString().slice(0,10),'1y'));
-    assert.equal(await page.locator('[data-rc-range=all]').count(),1,'All preset is available');
+    await page.click('[data-rc-range="5y"]'); await analyze();
+    assert.equal(calls.at(-1).searchParams.get('from'),shifted(shifted(new Date().toISOString().slice(0,10),'5y'),'1y'));
+    assert.equal(await page.locator('[data-rc-range="5y"]').count(),1,'All preset is available');
     if (process.env.RC_PREVIEW_DIR) {
       fs.mkdirSync(process.env.RC_PREVIEW_DIR,{recursive:true});
       await page.screenshot({path:path.join(process.env.RC_PREVIEW_DIR,'rolling-standalone-desktop.png'),fullPage:true});
@@ -484,25 +485,58 @@ async function ui() {
       delete settings.range; delete settings.from; delete settings.to; localStorage.setItem(key,JSON.stringify(settings));
     });
     await page.reload(); await page.waitForFunction(()=>document.getElementById('rc-to').max.length>0);
-    assert.equal(await page.inputValue('#rc-from'),'','missing saved period leaves calendars blank');
+    assert.equal(await page.inputValue('#rc-from'),shifted(new Date().toISOString().slice(0,10),'5y'),'missing period defaults to five years');
     await page.click('[data-rc-range="1m"]');
     const beforeClearDates=calls.length;
     await page.click('#rc-clear-dates');
-    assert.equal(await page.inputValue('#rc-to'),'','clear dates empties end date');
-    assert.equal(await page.locator('[data-rc-range].active').count(),0,'clear dates removes preset selection');
+    assert.equal(await page.inputValue('#rc-to'),new Date().toISOString().slice(0,10),'reset returns to latest end date');
+    assert.equal(await page.locator('[data-rc-range="5y"].active').count(),1,'reset selects five years');
     assert.equal(calls.length,beforeClearDates,'clear dates does not fetch');
     await analyze();
-    assert.equal(calls.at(-1).searchParams.get('from'),new Date(Date.parse(shifted(new Date().toISOString().slice(0,10),'18m'))-381*86400000).toISOString().slice(0,10),'blank calendars use 18-month display plus lookback');
-    assert.equal(await page.inputValue('#rc-from'),'','analyzing blank dates keeps calendars blank');
+    assert.equal(calls.at(-1).searchParams.get('from'),new Date(Date.parse(shifted(new Date().toISOString().slice(0,10),'5y'))-381*86400000).toISOString().slice(0,10),'blank calendars use 18-month display plus lookback');
+    assert.equal(await page.inputValue('#rc-from'),shifted(new Date().toISOString().slice(0,10),'5y'),'analysis keeps the selected dates visible');
     gaps = true;
     await page.click('#rc-clear'); await paste('AAPL US Equity\nSPX Index'); await analyze();
-    const filled = await page.evaluate(()=>['price','first','second','correlation'].map(id=>{
+    const filled = await page.evaluate(()=>['price','first','second','correlation','drawdown'].map(id=>{
       const chart=Chart.getChart(document.getElementById('rc-chart-'+id)), index=chart.data.labels.indexOf('2026-09-15');
       const data=chart.data.datasets[id==='correlation'?0:1].data;
       return {index,previous:data[index-1],current:data[index],position:chart.scales.y.position};
     }));
     assert.ok(filled.every(c=>c.index>0 && c.current!==null && c.current===c.previous),'all four charts carry the last value across a missing closing date');
     assert.ok(filled.every(c=>c.position==='right'),'all four charts put Y axes on the right');
+    const featureFetches=calls.length;
+    const dd=await page.evaluate(()=>{const chart=Chart.getChart(document.getElementById('rc-chart-drawdown')); return {count:chart.data.datasets.length,max:chart.scales.y.max,position:chart.scales.y.position,last:chart.canvas.closest('.rc-chart-card')===document.getElementById('rc-results').lastElementChild};});
+    assert.deepEqual(dd,{count:2,max:0,position:'right',last:true},'drawdown includes every selected asset at the bottom');
+    await page.evaluate(()=>window.featureCharts=['price','first','second','correlation','drawdown'].map(id=>Chart.getChart(document.getElementById('rc-chart-'+id))));
+    const fullCount=Number((await page.locator('.rc-summary-table tbody td').nth(1).getAttribute('title')).match(/^\d+/)[0]);
+    await page.selectOption('#rc-summary-period','1y');
+    const shortCount=Number((await page.locator('.rc-summary-table tbody td').nth(1).getAttribute('title')).match(/^\d+/)[0]);
+    assert.ok(shortCount<fullCount,'one-year percentile uses fewer readings than five-year history');
+    assert.ok((await page.locator('#rc-summary-range-note').textContent()).includes(shifted(new Date().toISOString().slice(0,10),'1y')));
+    await page.selectOption('#rc-summary-period','2y');
+    assert.ok((await page.locator('.rc-correlation-history').textContent()).includes(shifted(new Date().toISOString().slice(0,10),'2y')),'correlation percentiles use the same summary period');
+    await page.selectOption('#rc-summary-period','5y');
+    assert.equal(await page.evaluate(()=>window.featureCharts.every((chart,index)=>chart===Chart.getChart(document.getElementById('rc-chart-'+['price','first','second','correlation','drawdown'][index])))),true,'summary controls do not recreate charts');
+    assert.equal(calls.length,featureFetches,'summary periods use loaded prices');
+    await page.click('[data-rc-range="2y"]');
+    assert.equal(await page.inputValue('#rc-from'),shifted(new Date().toISOString().slice(0,10),'2y'));
+    assert.equal(calls.length,featureFetches,'two-year view reuses the five-year data');
+    await page.click('[data-rc-range="3y"]');
+    assert.equal(calls.length,featureFetches,'three-year view reuses the five-year data');
+    await analyze();
+    assert.equal(calls.at(-1).searchParams.get('from'),new Date(Date.parse(shifted(new Date().toISOString().slice(0,10),'5y'))-381*86400000).toISOString().slice(0,10),'three-year chart still fetches five years plus warm-up');
+    refreshing=true;
+    await page.click('#rc-run');
+    await page.waitForFunction(()=>document.getElementById('rc-status').textContent.includes('filling missing dates'));
+    await page.click('#rc-cancel'); refreshing=false;
+    await page.click('[data-rc-range="2y"]');
+    assert.ok((await charts()).every(chart=>chart===null),'cancelled partial results are not treated as reusable five-year coverage');
+    assert.equal(await page.textContent('#rc-summary-range-note'),'','invalidated summaries clear old sample dates');
+    await analyze();
+    await page.fill('#rc-from','2026-11-20'); await page.fill('#rc-to','2026-01-01');
+    const invalidDateFetches=calls.length; await analyze();
+    assert.equal(calls.length,invalidDateFetches,'reversed custom dates do not fetch');
+    await page.click('#rc-clear-dates');
     assert.deepEqual(unexpected,[]); assert.deepEqual(pageErrors,[]);
     assert.deepEqual([...served].sort(),[...allowed].sort());
     assert.ok(calls.every(url=>url.searchParams.get('predecessor')==='1'));

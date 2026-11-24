@@ -181,11 +181,25 @@
         sampleFrom:sample[0]?.date || null, sampleTo:sample.at(-1)?.date || null };
     });
   }
+  function dataRangeFor(preset, from, to, today) {
+    return preset === 'custom' ? {from,to} : {from:shifted(today,'5y'),to:today};
+  }
+  function summaryRangeFor(loaded, period) {
+    return {from:[loaded.from,shifted(loaded.to,period)].sort().at(-1),to:loaded.to};
+  }
+  function drawdown(rows, from, to) {
+    let peak = 0;
+    return rows.filter(row=>row.date>=from && row.date<=to).map(row=>{
+      if (!Number.isFinite(row.value)) return {date:row.date,value:null};
+      peak = Math.max(peak,row.value);
+      return {date:row.date,value:peak>0 ? (row.value/peak-1)*100 : null};
+    });
+  }
   // Export pure calculations for deterministic tests without a browser or live feed.
-  if (typeof module !== 'undefined' && module.exports) module.exports = { canonical, shifted, normalize, rolling, percentile, summary, priceOverlay, rollingCorrelation, percentileColor, forwardFill, correlationSummary };
+  if (typeof module !== 'undefined' && module.exports) module.exports = { canonical, shifted, normalize, rolling, percentile, summary, priceOverlay, rollingCorrelation, percentileColor, forwardFill, correlationSummary, drawdown, dataRangeFor, summaryRangeFor };
   if (!root.document) return;
   const $ = id => document.getElementById('rc-' + id);
-  let selected = [], history = {}, charts = [], initialized = false, matches = [], active = -1, generation = 0, controller, range = '18m';
+  let selected = [], history = {}, charts = [], initialized = false, matches = [], active = -1, generation = 0, controller, range = '5y', loadedRange = null, reusableRange = null, restoredDates = null;
   const colors = ['#4e79a7', '#f28e2b', '#59a14f', '#e15759', '#b07aa1', '#76b7b2', '#edc949', '#af7aa1'];
   const text = (tag, content, cls) => { const e = document.createElement(tag); e.textContent = content; if (cls) e.className = cls; return e; };
   const zeroBaseline = { id: 'rcZeroBaseline', afterDraw(chart) {
@@ -242,14 +256,15 @@
   }
   function save() {
     const customPeriods = Object.fromEntries(['first','second'].map(id => [id,{count:$(id+'-count').value,unit:$(id+'-unit').value}]));
-    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ selected, range, from: $('from').value, to: $('to').value, first: $('first').value, second: $('second').value, customPeriods, correlationPeriod:$('correlation-period').value, correlationCount:$('correlation-count').value, hiddenPairs:[...hiddenPairs], mode: changeMode, axes: $('axes').value, priceScale: priceScaleChoice })); } catch (_) {}
+    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ selected, range, summaryPeriod:$('summary-period').value, from: $('from').value, to: $('to').value, first: $('first').value, second: $('second').value, customPeriods, correlationPeriod:$('correlation-period').value, correlationCount:$('correlation-count').value, hiddenPairs:[...hiddenPairs], mode: changeMode, axes: $('axes').value, priceScale: priceScaleChoice })); } catch (_) {}
   }
   function invalidate() {
     generation++; if (controller) controller.abort();
     $('summary-tables').replaceChildren();
     $('correlation-summary').replaceChildren();
+    $('summary-range-note').textContent = '';
     $('price-note').textContent = '';
-    history = {}; destroy(); $('results').classList.add('rc-results-empty'); updateTitles(); $('run').disabled = false; $('cancel').hidden = true;
+    history = {}; loadedRange = null; reusableRange = null; destroy(); $('results').classList.add('rc-results-empty'); updateTitles(); $('run').disabled = false; $('cancel').hidden = true;
     $('status').textContent = selected.length ? 'Ready. Select Analyze to use saved prices and fill missing dates.' : 'Select tickers to view rolling change analysis';
   }
   function renderSuggestions(q, items, allowDirect = false) {
@@ -340,7 +355,7 @@
         const value = latest === null ? '—' : (latest > 0 ? '+' : '') + latest.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: mode === 'pct' ? 1 : 4 }) + (mode === 'pct' ? '%' : '');
         const td = text('td', value); if (latest === null) td.title = 'Insufficient history or a zero percentage base at the latest close.'; tr.append(td);
         const rank = text('td', period.percentile === null ? '—' : String(Math.round(period.percentile)));
-        rank.title = period.count + ' valid observations in the selected date range. Percentile uses average ranks for ties; at least two observations are required.';
+        rank.title = period.count + ' valid observations from '+from+' to '+to+'. Percentile uses average ranks for ties; at least two observations are required.';
         rank.style.backgroundColor = percentileColor(period.percentile);
         rank.style.color = percentileTextColor(period.percentile);
         tr.append(rank);
@@ -388,14 +403,33 @@
     const sampleDates=samples.flatMap(period=>[period.sampleFrom,period.sampleTo]).sort();
     const dateLabel=dates.length ? (dates[0]===dates.at(-1) ? dates[0] : dates[0]+' to '+dates.at(-1)) : '—';
     const historyLabel=sampleDates.length ? sampleDates[0]+' to '+sampleDates.at(-1) : 'No valid readings';
-    container.append(text('p','As of '+dateLabel+'. Percentile history: '+historyLabel+'. Selected range: '+from+' to '+to+'. Hover a value for its exact sample dates and count.', 'rc-hint rc-correlation-history'));
+    container.append(text('p','As of '+dateLabel+'. Percentile history: '+historyLabel+'. Summary range: '+from+' to '+to+'. Hover a value for its exact sample dates and count.', 'rc-hint rc-correlation-history'));
+  }
+  function drawSummaries() {
+    if (!loadedRange) return;
+    const sample = summaryRangeFor(loadedRange, $('summary-period').value);
+    const counts = Object.values(history).flatMap(rows=>rows.filter(row=>row.date>=sample.from && row.date<=sample.to).map(row=>row.date)).sort();
+    $('summary-range-note').textContent = 'Sample: '+sample.from+' to '+sample.to+(counts.length ? ' · Available closes: '+counts[0]+' to '+counts.at(-1) : ' · No prices available');
+    drawSummary(sample.from,sample.to,changeMode);
+    drawCorrelationSummary(sample.from,sample.to);
+  }
+  function drawDrawdown(labels, from, to, muted, grid) {
+    const datasets = selected.map((ticker,index)=>({label:ticker,
+      data:forwardFill(labels,new Map(drawdown(history[ticker] || [],from,to).map(row=>[row.date,row.value]))),
+      borderColor:colors[index%colors.length],borderDash:index<colors.length?[]:[6,3+Math.floor(index/colors.length)],
+      borderWidth:1.7,pointRadius:0,pointHitRadius:7,spanGaps:false}));
+    charts.push(new Chart($('chart-drawdown'),{type:'line',data:{labels,datasets},plugins:[zeroBaseline],options:{
+      responsive:true,maintainAspectRatio:false,animation:false,interaction:{mode:'index',intersect:false},
+      plugins:{legend:{labels:{color:muted,usePointStyle:true,pointStyle:'line',boxWidth:22}},tooltip:{callbacks:{label:context=>context.dataset.label+': '+Number(context.parsed.y).toFixed(2)+'%'}}},
+      scales:{x:{ticks:{color:muted,maxTicksLimit:7,maxRotation:0},grid:{display:false}},y:{position:'right',max:0,title:{display:true,text:'Drawdown (%)',color:muted},ticks:{color:muted,callback:value=>value+'%'},grid:{color:context=>context.tick?.value===0?'transparent':grid}}}
+    }}));
   }
   function draw() {
     if (!validSettings()) return;
     destroy();
     $('results').classList.remove('rc-results-empty');
     const today = new Date().toISOString().slice(0, 10);
-    const from = $('from').value || shifted(today, '18m'), to = $('to').value || today, mode = changeMode;
+    const from = $('from').value || shifted(today, '5y'), to = $('to').value || today, mode = changeMode;
     const windows = [periodValue('first'), periodValue('second')];
     const scale = priceScale();
     const separate = $('axes').value === 'separate' && selected.length > 1;
@@ -480,8 +514,8 @@
       } }));
     });
     drawCorrelation(labels, muted, grid);
-    drawSummary(from, to, mode);
-    drawCorrelationSummary(from, to);
+    drawSummaries();
+    drawDrawdown(labels,from,to,muted,grid);
   }
   function drawCorrelation(labels, muted, grid) {
     const period = correlationPeriod(), datasets = [];
@@ -514,18 +548,21 @@
     if (!validSettings()) return;
     const today = new Date().toISOString().slice(0, 10);
     const emptyDates = !$('from').value && !$('to').value;
-    const from = emptyDates ? shifted(today, '18m') : $('from').value;
+    const from = emptyDates ? shifted(today, '5y') : $('from').value;
     const to = emptyDates ? today : $('to').value;
     if (!selected.length) { $('status').textContent = 'Add at least one ticker.'; return; }
     if (!isoDate(from) || !isoDate(to) || from > to || to > today) { $('status').textContent = 'Choose a valid date range ending today or earlier.'; return; }
-    const correlationLookback = new Date(+isoDate(from) - (Math.max(correlationPeriod(),126)+1)*3*86400000).toISOString().slice(0,10);
-    const earliest = [shifted(from, periodValue('first')), shifted(from, periodValue('second')), shifted(from, '1y'), ...(selected.length > 1 ? [correlationLookback] : [])].sort()[0];
+    const requestedRange = dataRangeFor(range,from,to,today);
+    const dataFrom = requestedRange.from;
+    const correlationLookback = new Date(+isoDate(dataFrom) - (Math.max(correlationPeriod(),126)+1)*3*86400000).toISOString().slice(0,10);
+    const earliest = [shifted(dataFrom, periodValue('first')), shifted(dataFrom, periodValue('second')), shifted(dataFrom, '1y'), ...(selected.length > 1 ? [correlationLookback] : [])].sort()[0];
     if ((+isoDate(to) - +isoDate(earliest)) / 86400000 > 4000) {
       $('status').textContent = 'This range plus its lookback exceeds 4,000 calendar days.'; return;
     }
     // Keep the displayed cached charts while the server fills gaps.
     generation++; if (controller) controller.abort();
     const mine = generation; controller = new AbortController(); const signal = controller.signal;
+    loadedRange = requestedRange; reusableRange = null;
     const wanted = selected.slice(), failures = []; $('run').disabled = true; $('cancel').hidden = false;
     save();
     if (Object.values(history).some(rows => rows.length)) draw();
@@ -579,6 +616,7 @@
           return !rows.some((r, i) => r.date >= from && r.date <= to && values[i] !== null);
         });
       });
+      if (!failures.length && !missing.length) reusableRange = requestedRange;
       $('status').textContent = (missing.length === wanted.length ? 'No prices available for the selected range.' : 'Saved prices loaded. Changes use calendar periods and the previous available close.')
         + (missing.length ? ' No prices: ' + missing.join(', ') + '.' : '')
         + (short.length ? ' Insufficient rolling history: ' + short.join(', ') + '.' : '')
@@ -587,10 +625,14 @@
   }
   root.rcInit = function () {
     if (initialized) { charts.forEach(c => c.resize()); return; } initialized = true;
-    const today = new Date().toISOString().slice(0, 10); $('to').max = today; $('from').max = today;
     try {
       const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null');
       if (saved) {
+        if (['1y','2y','5y'].includes(saved.summaryPeriod)) $('summary-period').value = saved.summaryPeriod;
+        if (['ytd','1m','3m','6m','1y','2y','3y','5y'].includes(saved.range)) range = saved.range;
+        if (saved.range === 'custom' && isoDate(saved.from) && isoDate(saved.to) && saved.from <= saved.to) {
+          range='custom'; restoredDates={from:saved.from,to:saved.to};
+        }
         selected = [...new Set((Array.isArray(saved.selected) ? saved.selected : []).map(canonical).filter(Boolean))];
         ['first','second'].forEach(id => {
           if (Object.hasOwn(WINDOWS, saved[id])) $(id).value = saved[id];
@@ -615,24 +657,21 @@
         else if (saved.priceScale === 'rebase') priceScaleChoice = 'pct';
       }
     } catch (_) {}
-    const applyRange = () => {
-      const now = new Date().toISOString().slice(0, 10);
-      if (range === 'custom') return;
-      if (range === '18m') { $('from').value = ''; $('to').value = ''; return; }
-      $('to').value = now;
-      $('from').value = range === 'all' ? new Date(+isoDate(now) - 2600 * 86400000).toISOString().slice(0, 10) : range === 'ytd' ? now.slice(0, 4) + '-01-01' : shifted(now, range);
+    const resolveRange = preset => {
+      const to = new Date().toISOString().slice(0,10);
+      return {from:preset==='ytd'?to.slice(0,4)+'-01-01':shifted(to,preset),to};
     };
-    applyRange();
+    new root.JcapDateRangePicker($('date-picker'), {prefix:'rc',maxDate:new Date().toISOString().slice(0,10),resolveRange,
+      initial:{preset:range,...(restoredDates || resolveRange(range))},
+      onChange:value=>{
+        range=value.preset;
+        if (reusableRange && value.from>=reusableRange.from && value.to<=reusableRange.to && Object.values(history).some(rows=>rows.length)) {
+          draw(); save();
+        } else { invalidate(); save(); paintChips(); }
+      }
+    });
     syncCustomControls(); paintChips(); updateTitles();
-    const markRange = () => document.querySelectorAll('[data-rc-range]').forEach(b => { b.classList.toggle('active', b.dataset.rcRange === range); b.setAttribute('aria-pressed', String(b.dataset.rcRange === range)); });
-    markRange();
-    document.querySelectorAll('[data-rc-range]').forEach(b => { b.onclick = () => {
-      range = b.dataset.rcRange;
-      const now = new Date().toISOString().slice(0, 10);
-      $('to').value = now;
-      $('from').value = range === 'all' ? new Date(+isoDate(now) - 2600 * 86400000).toISOString().slice(0, 10) : range === 'ytd' ? now.slice(0, 4) + '-01-01' : shifted(now, range);
-      markRange(); invalidate(); save(); paintChips();
-    }; });
+    $('summary-period').onchange = () => { save(); drawSummaries(); };
     $('search').onpaste = e => {
       const raw = e.clipboardData.getData('text');
       if (!/[,;\n\t]/.test(raw)) return;
@@ -678,14 +717,6 @@
     }; });
     $('axes').onchange = () => { save(); if (Object.keys(history).length) draw(); };
     $('run').onclick = analyze;
-    $('clear-dates').onclick = () => {
-      range = '18m'; $('from').value = ''; $('to').value = '';
-      markRange(); invalidate(); save(); paintChips();
-    };
-    ['from', 'to'].forEach(id => { $(id).onchange = () => {
-      range = !$('from').value && !$('to').value ? '18m' : 'custom';
-      applyRange(); markRange(); invalidate(); save(); paintChips();
-    }; });
     ['first', 'second'].forEach(id => { $(id).onchange = () => {
       syncCustomControls();
       // A changed horizon can require older prices: reload before showing results.

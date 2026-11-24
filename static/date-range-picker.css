@@ -1,0 +1,11 @@
+.jcap-date-range { display:flex; flex-wrap:wrap; align-items:center; gap:10px 16px; padding:12px 14px; border:1px solid var(--border,#e5e7eb); border-radius:8px; background:var(--card,#fff); margin:16px 0; font:12px Arial,Helvetica,sans-serif; }
+.jcap-range-heading { font-weight:600; color:var(--muted,#666); }
+.jcap-range-presets, .jcap-range-dates { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+.jcap-range-dates { margin-left:auto; gap:10px; }
+.jcap-range-dates label { display:flex; align-items:center; gap:6px; color:var(--muted,#666); }
+.jcap-range-dates input { border:1px solid var(--border,#e5e7eb); border-radius:5px; padding:6px; background:var(--card,#fff); color:var(--text,#000); font:inherit; min-width:0; }
+.jcap-range-button { border:1px solid var(--border,#e5e7eb); border-radius:5px; padding:6px 10px; background:var(--card,#fff); color:var(--muted,#666); font:inherit; cursor:pointer; }
+.jcap-range-button.active { color:#fff; background:var(--navy,#2c3040); border-color:var(--navy,#2c3040); }
+.jcap-range-error { color:#a52020; flex-basis:100%; margin:0; }
+.jcap-range-error:empty { display:none; }
+@media(max-width:650px) { .jcap-range-dates { margin-left:0; } .jcap-range-button { min-height:34px; } }

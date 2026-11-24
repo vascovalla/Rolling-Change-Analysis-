@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>JCAP · Rolling Change Analysis</title>
   <link rel="stylesheet" href="rolling-change.css">
+  <link rel="stylesheet" href="static/date-range-picker.css">
+  <script defer src="static/date-range-picker.js"></script>
   <script defer src="chart.min.js"></script>
   <script defer src="rolling-change.js"></script>
 </head>
@@ -21,24 +23,16 @@
         </div>
       </div>
       <span class="rc-divider" aria-hidden="true"></span>
-      <label>FROM<input id="rc-from" type="date"></label>
-      <label>TO<input id="rc-to" type="date"></label>
-      <button id="rc-clear-dates" type="button" class="rc-button">Clear dates</button>
       <button id="rc-clear" type="button" class="rc-button">Clear tickers</button>
 
     </div>
     <div id="rc-tickers" aria-label="Selected tickers"></div>
+    <div id="rc-date-picker" aria-label="Shared chart date picker"></div>
+    <div class="rc-summary-controls"><label for="rc-summary-period">Summary percentile history</label><select id="rc-summary-period"><option value="1y">1Y</option><option value="2y">2Y</option><option value="5y" selected>5Y</option></select><span id="rc-summary-range-note" class="rc-hint"></span></div>
     <div id="rc-settings" class="rc-toolbar rc-settings">
       <label>ROLLING PERIOD 1<select id="rc-first"><option value="1w">1 week</option><option value="1m" selected>1 month</option><option value="2m">2 months</option><option value="3m">3 months</option><option value="6m">6 months</option><option value="1y">1 year</option><option value="2y">2 years</option><option value="custom">Custom…</option></select></label><span id="rc-first-custom" class="rc-custom-period" hidden><label>VALUE<input id="rc-first-count" type="number" min="1" max="2000" step="1" value="5" aria-label="Rolling period 1 custom value"></label><label>UNIT<select id="rc-first-unit" aria-label="Rolling period 1 custom unit"><option value="d">Days</option><option value="w">Weeks</option><option value="m">Months</option><option value="y">Years</option></select></label></span>
       <label>ROLLING PERIOD 2<select id="rc-second"><option value="1w">1 week</option><option value="1m">1 month</option><option value="2m">2 months</option><option value="3m" selected>3 months</option><option value="6m">6 months</option><option value="1y">1 year</option><option value="2y">2 years</option><option value="custom">Custom…</option></select></label><span id="rc-second-custom" class="rc-custom-period" hidden><label>VALUE<input id="rc-second-count" type="number" min="1" max="2000" step="1" value="5" aria-label="Rolling period 2 custom value"></label><label>UNIT<select id="rc-second-unit" aria-label="Rolling period 2 custom unit"><option value="d">Days</option><option value="w">Weeks</option><option value="m">Months</option><option value="y">Years</option></select></label></span>
       <label>AXES<select id="rc-axes"><option value="separate" selected>Separate</option><option value="same">Same</option></select></label>
-      <div class="rc-ranges" aria-label="Date range">
-        <button type="button" class="rc-button" data-rc-range="ytd">YTD</button>
-        <button type="button" class="rc-button" data-rc-range="1m">1M</button>
-        <button type="button" class="rc-button" data-rc-range="3m">3M</button>
-        <button type="button" class="rc-button" data-rc-range="6m">6M</button>
-        <button type="button" class="rc-button" data-rc-range="all" title="Available history within the data service limit">All</button>
-      </div>
       <div class="rc-actions"><button id="rc-run" type="button" class="rc-button active">Analyze</button><button id="rc-cancel" type="button" class="rc-button" hidden>Cancel update</button></div>
     </div>
     <details id="rc-help" class="rc-hint" hidden><summary>How to use rolling change analysis</summary><p>Add any number of tickers. Search known company names or enter a Bloomberg ticker such as AAPL US Equity, 700 HK Equity or SPX Index. Prices and absolute changes are in each instrument’s native units.</p></details>
@@ -59,6 +53,7 @@
     <aside id="rc-correlation-summary" class="rc-chart-card" aria-label="Correlation summary tables"><h3>Correlation summary</h3><p class="rc-hint">Select at least two tickers and Analyze.</p></aside>
     </div>
 
+    <div class="rc-chart-card"><h3>Drawdown from period high</h3><p class="rc-hint">Percentage below each asset’s highest closing price since the chart start. Click a legend ticker to hide or show it.</p><p class="rc-chart-placeholder">Select assets and Analyze to view drawdowns.</p><div class="rc-chart-body"><div class="rc-chart-plot"><canvas id="rc-chart-drawdown" role="img" aria-label="Drawdowns for all selected assets"></canvas></div></div></div>
     </div>
   </main>
 
