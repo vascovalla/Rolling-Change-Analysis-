@@ -10,8 +10,8 @@
       if (!/^[a-z][a-z0-9-]*$/.test(prefix)) throw new Error('Use a unique lowercase date-picker prefix.');
       this.resolveRange = resolveRange;
       this.onChange = onChange;
-      container.classList.add('jcap-date-range');
-      container.innerHTML = `<div class="jcap-range-heading">Chart period</div>
+      container.classList.add('jcap-control-card', 'jcap-date-range');
+      container.innerHTML = `<h2 class="jcap-control-heading">Date Range</h2>
         <div class="jcap-range-content">
           <div class="jcap-range-dates"><label>From<input id="${prefix}-from" type="date" aria-label="Chart start date"></label><label>To<input id="${prefix}-to" type="date" aria-label="Chart end date"></label></div>
           <div class="jcap-range-timeline" role="group" aria-label="Chart timeline">

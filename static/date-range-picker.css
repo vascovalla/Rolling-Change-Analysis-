@@ -1,5 +1,6 @@
-.jcap-date-range { border:1px solid var(--border,#e5e7eb); border-radius:8px; background:var(--card,#fff); margin:16px 0; font:12px Arial,Helvetica,sans-serif; }
-.jcap-range-heading { padding:9px 12px; border-radius:7px 7px 0 0; background:var(--navy,#2c3040); color:#fff; font-weight:600; }
+.jcap-control-card { border:1px solid var(--border,#e5e7eb); border-radius:8px; background:var(--card,#fff); font:12px Arial,Helvetica,sans-serif; }
+.jcap-date-range { margin:16px 0; }
+.jcap-control-heading { margin:0; font-size:12px; padding:9px 12px; border-radius:7px 7px 0 0; background:var(--navy,#2c3040); color:#fff; font-weight:600; }
 .jcap-range-content { display:flex; flex-wrap:wrap; align-items:center; gap:10px 18px; padding:12px; }
 .jcap-range-presets, .jcap-range-dates { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
 .jcap-range-dates { gap:10px; }
