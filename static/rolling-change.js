@@ -214,7 +214,7 @@
     });
   }
   function dataRangeFor(preset, from, to, today) {
-    return preset === 'custom' ? {from,to} : {from:shifted(today,'5y'),to:today};
+    return preset === 'custom' || preset === '10y' ? {from,to} : {from:shifted(today,'5y'),to:today};
   }
   function summaryRangeFor(loaded, period) {
     return {from:[loaded.from,shifted(loaded.to,period)].sort().at(-1),to:loaded.to};
@@ -665,11 +665,16 @@
     const requestedRange = dataRangeFor(range,from,to,today);
     const dataFrom = requestedRange.from;
     const correlationDays=Math.max(correlationPeriod(),...correlationWindowSpecs(corrSummaryUnit,corrSummaryCounts[corrSummaryUnit]).map(window=>window.days));
-    const correlationLookback = new Date(Math.max(+isoDate(dataFrom)-(correlationDays+1)*3*86400000,+isoDate(to)-4000*86400000)).toISOString().slice(0,10);
-    const earliest = [shifted(dataFrom, periodValue('first')), shifted(dataFrom, periodValue('second')), shifted(dataFrom, '1y'), ...(selected.length > 1 ? [correlationLookback] : [])].sort()[0];
-    if ((+isoDate(to) - +isoDate(earliest)) / 86400000 > 4000) {
-      $('status').textContent = 'This range plus its lookback exceeds 4,000 calendar days.'; return;
+    const earliestAllowed = +isoDate(requestedRange.to)-4000*86400000;
+    if (+isoDate(dataFrom)<earliestAllowed) {
+      $('status').textContent = 'Choose a range of 4,000 calendar days or less.';
+      return;
     }
+    const correlationLookback = new Date(+isoDate(dataFrom)-(correlationDays+1)*3*86400000).toISOString().slice(0,10);
+    const lookbacks = [shifted(dataFrom,periodValue('first')),shifted(dataFrom,periodValue('second')),shifted(dataFrom,'1y')];
+    if (selected.length>1) lookbacks.push(correlationLookback);
+    // Keep the full chart range and use the remaining request capacity for warm-up.
+    const earliest = new Date(Math.max(+isoDate(lookbacks.sort()[0]),earliestAllowed)).toISOString().slice(0,10);
     // Keep the displayed cached charts while the server fills gaps.
     generation++; if (controller) controller.abort();
     const mine = generation; controller = new AbortController(); const signal = controller.signal;
@@ -768,7 +773,7 @@
         if (['1y','2y','5y'].includes(saved.summaryPeriod)) $('summary-period').value = saved.summaryPeriod;
         const correlationHistory=saved.correlationSummaryPeriod || saved.summaryPeriod;
         if (['1y','2y','5y'].includes(correlationHistory)) $('correlation-summary-period').value=correlationHistory;
-        if (['ytd','1m','3m','6m','1y','2y','3y','5y'].includes(saved.range)) range = saved.range;
+        if (['ytd','1m','3m','6m','1y','2y','3y','5y','10y'].includes(saved.range)) range = saved.range;
         if (saved.range === 'custom' && isoDate(saved.from) && isoDate(saved.to) && saved.from <= saved.to) {
           range='custom'; restoredDates={from:saved.from,to:saved.to};
         }
@@ -798,9 +803,11 @@
     } catch (_) {}
     const resolveRange = preset => {
       const to = new Date().toISOString().slice(0,10);
-      return {from:preset==='ytd'?to.slice(0,4)+'-01-01':shifted(to,preset),to};
+      if (preset==='ytd') return {from:to.slice(0,4)+'-01-01',to};
+      if (preset==='10y') return {from:shifted(shifted(to,'5y'),'5y'),to};
+      return {from:shifted(to,preset),to};
     };
-    new root.JcapDateRangePicker($('date-picker'), {prefix:'rc',maxDate:new Date().toISOString().slice(0,10),resolveRange,
+    new root.JcapDateRangePicker($('date-picker'), {prefix:'rc',maxDate:new Date().toISOString().slice(0,10),minDate:resolveRange('10y').from,resolveRange,
       initial:{preset:range,...(restoredDates || resolveRange(range))},
       onChange:value=>{
         range=value.preset;
