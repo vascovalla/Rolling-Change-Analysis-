@@ -24,6 +24,9 @@ button:disabled { cursor:wait; opacity:.55; }
 .rc-divider { width:1px; height:20px; background:var(--border); }
 .rc-ranges { display:flex; gap:10px; }
 .rc-settings { margin-top:18px; padding-top:16px; border-top:1px solid var(--border); column-gap:24px; }
+.rc-pinned-controls { position:sticky; top:0; z-index:20; padding:8px 0 12px; background:var(--bg); }
+.rc-pinned-controls .jcap-date-range { margin:0; }
+.rc-pinned-controls .rc-settings { margin:12px 0 0; padding-top:12px; }
 #pane-rollingchange [hidden] { display:none !important; }
 #rc-tickers:empty { display:none; }
 #rc-status.rc-empty { padding:12px 0; font-size:12px; }
