@@ -400,6 +400,7 @@ async function ui() {
     // Missing history and provider failure keep data already displayed.
     await add('MISSING US Equity'); await analyze();
     assert.match(await page.textContent('#rc-status'),/No prices: MISSING US Equity/);
+    assert.equal(await page.locator('#rc-loading').isVisible(),false,'unavailable prices end the loading indication');
     assert.deepEqual(await page.locator('.rc-summary-table').last().locator('tbody td').allTextContents(),Array(8).fill('—'));
     fail = true; await analyze(); fail = false;
     assert.match(await page.textContent('#rc-status'),/503/);
@@ -407,16 +408,19 @@ async function ui() {
 
     // Cache-first job polling displays charts while still refreshing.
     refreshing = true; const beforePoll = calls.length; await page.click('#rc-run');
-    await page.waitForFunction(() => document.getElementById('rc-status').textContent.includes('Loading prices'));
+    await page.waitForFunction(() => document.getElementById('rc-loading-label').textContent.includes('Loading prices'));
     assert.ok((await charts())[0].values.some(v=>v!==null));
+    assert.ok(await page.locator('#rc-loading').isVisible(),'cached prices do not end the pending indicator');
     await ready(); refreshing = false;
+    assert.equal(await page.locator('#rc-loading').isVisible(),false);
     assert.equal(calls.length-beforePoll,2); assert.equal(calls.at(-1).searchParams.get('job'),'mock-job');
 
     // Cancelling during the poll delay prevents the next job request.
     refreshing = true; const beforeCancelPoll = calls.length; await page.click('#rc-run');
-    await page.waitForFunction(() => document.getElementById('rc-status').textContent.includes('Loading prices'));
+    await page.waitForFunction(() => document.getElementById('rc-loading-label').textContent.includes('Loading prices'));
     await page.click('#rc-cancel'); await page.waitForTimeout(1650); refreshing = false;
     assert.equal(calls.length-beforeCancelPoll,1,'cancel removes the pending poll timer');
+    assert.equal(await page.locator('#rc-loading').isVisible(),false,'cancel hides the loading indicator');
     assert.match(await page.textContent('#rc-status'),/cancelled/);
 
     // Explicit cancellation retains charts; clearing cancels and removes every result.
@@ -555,7 +559,7 @@ async function ui() {
     assert.equal(calls.at(-1).searchParams.get('from'),new Date(Date.parse(shifted(new Date().toISOString().slice(0,10),'5y'))-381*86400000).toISOString().slice(0,10),'three-year chart still fetches five years plus warm-up');
     refreshing=true;
     await page.click('#rc-run');
-    await page.waitForFunction(()=>document.getElementById('rc-status').textContent.includes('Loading prices'));
+    await page.waitForFunction(()=>document.getElementById('rc-loading-label').textContent.includes('Loading prices'));
     await page.click('#rc-cancel'); refreshing=false;
     await page.click('[data-rc-range="2y"]');
     assert.ok((await charts()).every(chart=>chart!==null),'cancelling a refresh preserves previously loaded charts');
@@ -594,7 +598,7 @@ async function ui() {
     await page.click('[data-rc-price-scale=raw]'); await page.selectOption('#rc-axes','separate');
     nvdaCold=true; refreshing=true;
     await page.click('#rc-run');
-    await page.waitForFunction(()=>document.getElementById('rc-status').textContent.includes('Loading prices'));
+    await page.waitForFunction(()=>document.getElementById('rc-loading-label').textContent.includes('Loading prices'));
     const coldNvda=await page.evaluate(()=>{const c=Chart.getChart(document.getElementById('rc-chart-price'));return {empty:c.data.datasets[1].data.every(v=>v===null),axis:c.options.scales.y1.display,note:document.getElementById('rc-price-note').textContent};});
     assert.equal(coldNvda.empty,true); assert.equal(coldNvda.axis,false,'missing NVDA data has no misleading 0–1 axis');
     assert.match(coldNvda.note,/NVDA US Equity.*Loading prices/);
@@ -608,7 +612,7 @@ async function ui() {
     assert.ok(loadedNvda.leftError<2 && loadedNvda.rightError<2,'Price and drawdown share the same date positions');
     await page.click('#rc-clear'); await paste('AAPL US Equity\nNVDA US Equity'); nvdaCold=true; refreshing=true;
     await page.click('#rc-run');
-    await page.waitForFunction(()=>document.getElementById('rc-status').textContent.includes('Loading prices'));
+    await page.waitForFunction(()=>document.getElementById('rc-loading-label').textContent.includes('Loading prices'));
     await page.click('#rc-cancel'); refreshing=false; nvdaCold=false;
     assert.match(await page.textContent('#rc-price-note'),/NVDA US Equity.*Select Analyze/,'cancelled missing series stops showing a loading message');
     assert.equal((await page.textContent('#rc-price-note')).includes('Loading prices'),false);

@@ -335,13 +335,20 @@
     const customPeriods = Object.fromEntries(['first','second'].map(id => [id,{count:$(id+'-count').value,unit:$(id+'-unit').value}]));
     try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ selected, mainAsset, range, summaryPeriod:$('summary-period').value, correlationSummaryPeriod:$('correlation-summary-period').value, corrSummaryUnit, corrSummaryCounts, from: $('from').value, to: $('to').value, first: $('first').value, second: $('second').value, customPeriods, correlationPeriod:$('correlation-period').value, correlationCount:$('correlation-count').value, hiddenPairs:[...hiddenPairs], mode: changeMode, axes: $('axes').value, priceScale: priceScaleChoice })); } catch (_) {}
   }
+  function setPriceLoading(loading) {
+    $('run').disabled = loading;
+    $('cancel').hidden = !loading;
+    $('loading').hidden = !loading;
+    $('results').setAttribute('aria-busy', String(loading));
+    if (loading) $('loading-label').textContent = 'Requesting prices…';
+  }
   function invalidate() {
     generation++; if (controller) controller.abort();
     $('summary-tables').replaceChildren();
     clearCorrelationTables(); $('correlation-summary').removeAttribute('title');
     $('summary-period').title = ''; $('correlation-summary-period').title = ''; $('run').title = '';
     $('price-note').textContent = ''; $('price-note').dataset.warning = '';
-    history = {}; loadedRange = null; reusableRange = null; activeHistoryRange = null; pendingSummaryHistory=false; destroy(); $('results').classList.add('rc-results-empty'); updateTitles(); $('run').disabled = false; $('cancel').hidden = true;
+    history = {}; loadedRange = null; reusableRange = null; activeHistoryRange = null; pendingSummaryHistory=false; destroy(); $('results').classList.add('rc-results-empty'); updateTitles(); setPriceLoading(false);
     $('status').textContent = selected.length ? 'Ready. Select Analyze to use saved prices and fill missing dates.' : 'Select tickers to view rolling change analysis';
   }
   function renderSuggestions(q, items, allowDirect = false) {
@@ -680,8 +687,9 @@
     const mine = generation; controller = new AbortController(); const signal = controller.signal;
     loadedRange = requestedRange; activeHistoryRange = requestedRange; requestedCorrelationDays=correlationDays;
     let answeredBatches = 0;
-    const wanted = selected.slice(), failures = []; $('run').disabled = true; $('cancel').hidden = false;
-    $('status').textContent = 'Requesting prices…';
+    const wanted = selected.slice(), failures = [];
+    setPriceLoading(true);
+    $('status').textContent = '';
     save();
     if (Object.values(history).some(rows => rows.length)) draw();
     try {
@@ -693,7 +701,8 @@
           const params = new URLSearchParams({ tickers: batch.join(','), from: earliest, to, range: '1', predecessor: '1' });
           const started = Date.now();
           while (true) {
-            const response = await fetch('/api/history?' + params, { credentials: 'same-origin', signal });
+            const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(60000)]);
+            const response = await fetch('/api/history?' + params, { credentials: 'same-origin', signal:requestSignal });
             if (!response.ok) throw new Error('History request failed (' + response.status + ')');
             const body = await response.json();
             if (!body.ok || !body.data) throw new Error(body.error || 'Saved prices unavailable');
@@ -708,9 +717,7 @@
               if (JSON.stringify(rows) !== JSON.stringify(history[ticker])) { history[ticker] = rows; changed = true; }
             });
             if (changed || !charts.length) draw();
-            $('status').textContent = body.status === 'refreshing'
-              ? 'Loading prices…'
-              : '';
+            if (body.status === 'refreshing') $('loading-label').textContent = 'Loading prices…';
             if (body.status !== 'refreshing') {
               answeredBatches++; failures.push(...(body.errors || [])); break;
             }
@@ -725,7 +732,8 @@
           }
         } catch (e) {
           if (mine !== generation || e.name === 'AbortError') return;
-          failures.push(batch.join(', ') + ': ' + e.message);
+          const message = e.name === 'TimeoutError' ? 'Price request timed out.' : e.message;
+          failures.push(batch.join(', ') + ': ' + message);
         }
       }
       if (mine !== generation) return;
@@ -758,7 +766,7 @@
         short.length ? 'Insufficient rolling history: '+short.join(', ')+'.' : '',
         ...errors
       ].filter(Boolean).join(' ');
-    } finally { if (mine === generation) { activeHistoryRange = null; $('run').disabled = false; $('cancel').hidden = true; updatePriceNote(); if(pendingSummaryHistory && !corrSummaryInvalid){pendingSummaryHistory=false; updateSummaryWindows();} } }
+    } finally { if (mine === generation) { activeHistoryRange = null; setPriceLoading(false); updatePriceNote(); if(pendingSummaryHistory && !corrSummaryInvalid){pendingSummaryHistory=false; updateSummaryWindows();} } }
   }
   root.rcInit = function () {
     if (initialized) { charts.forEach(c => c.resize()); return; } initialized = true;
@@ -888,7 +896,7 @@
     }; });
     $('cancel').onclick = () => {
       generation++; pendingSummaryHistory=false; activeHistoryRange=null; if (controller) controller.abort();
-      $('run').disabled = false; $('cancel').hidden = true;
+      setPriceLoading(false);
       $('status').textContent = 'Update cancelled. Saved prices remain visible.';
       updatePriceNote();
     };
