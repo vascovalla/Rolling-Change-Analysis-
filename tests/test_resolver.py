@@ -205,3 +205,23 @@ def test_malformed_search_does_not_poison_cache(connect, rows):
     assert result['items'] == [] and 'SECRET' not in str(result)
     with connect() as c:
         assert c.execute('SELECT count(*) FROM instrument_search_cache').fetchone()[0] == 0
+
+def test_quick_search_reuses_ranked_rows_for_name_details(connect):
+    history, agent, _, resolver = setup(connect)
+    agent.search_raw = agent.search
+    enriched = []
+
+    def enrich(rows):
+        enriched.extend(rows)
+        return [{**row, 'description': 'NVIDIA Corporation'} for row in rows]
+
+    agent.enrich_search = enrich
+    quick = resolver.search('NVDA', quick=True)
+    assert quick['enrich'] is True
+    assert quick['items'][0]['name'] == 'NVIDIA CORP'
+    assert not enriched
+    full = resolver.search('nvda')
+    assert agent.calls == ['NVDA']
+    assert [item['ticker'] for item in quick['items']] == [item['ticker'] for item in full['items']]
+    assert full['items'][0]['name'] == 'NVIDIA Corporation'
+    assert resolver.search('NVDA', quick=True)['items'] == full['items']

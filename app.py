@@ -129,13 +129,13 @@ def create_app(history=None, agent=None, resolver=None):
             return JSONResponse({'ok': False, 'error': 'History database unavailable; retry shortly'}, status_code=503)
 
     @application.get('/api/instruments')
-    def instruments(request: Request, q: str = Query('', max_length=64)):
+    def instruments(request: Request, q: str = Query('', max_length=64), quick: bool = False):
         query = q.strip()
         if not query:
             return {'ok': True, 'items': []}
         try:
             if request.app.state.resolver is not None:
-                return request.app.state.resolver.search(query)
+                return request.app.state.resolver.search(query, quick=True) if quick else request.app.state.resolver.search(query)
             return {'ok': True, 'items': request.app.state.history.instruments(query)}
         except Exception:
             return JSONResponse({'ok': False, 'error': 'Instrument catalog unavailable'}, status_code=503)

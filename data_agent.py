@@ -41,6 +41,9 @@ class DataAgent:
     __call__ = fetch
 
     def search(self, query):
+        return {'results': self.enrich_search(self.search_raw(query)['results'])}
+
+    def search_raw(self, query):
         if not isinstance(query, str) or len(query) > 64:
             raise ValueError('Instrument search query must be at most 64 characters')
         query = ' '.join(query.split())
@@ -69,9 +72,15 @@ class DataAgent:
                         or not isinstance(payload['data'].get('results'), list)):
                     raise AgentError('Central instrument search returned an invalid response.')
                 rows = payload['data']['results'][:10]
-                return {'results': enrich_search_names(rows, lambda securities, fields: self._reference(client, securities, fields))}
+                return {'results': rows}
         except (httpx.HTTPError, ValueError, TypeError):
             raise AgentError('Central instrument search returned an invalid response or is unavailable.') from None
+
+    def enrich_search(self, rows):
+        if self._client is None:
+            with httpx.Client(trust_env=False) as client:
+                return enrich_search_names(rows, lambda securities, fields: self._reference(client, securities, fields))
+        return enrich_search_names(rows, lambda securities, fields: self._reference(self._client, securities, fields))
 
     def _reference(self, client, securities, fields):
         """Optional name metadata must never prevent using a search result."""

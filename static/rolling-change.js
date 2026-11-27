@@ -376,16 +376,46 @@
     renderSuggestions(q, cached());
     searchTimer = setTimeout(async () => {
       searchController = new AbortController();
-      try {
-        const response = await fetch('/api/instruments?' + new URLSearchParams({ q }), { credentials: 'same-origin', signal: searchController.signal });
+      const signal = searchController.signal;
+      const isCurrent = () => mine === searchGeneration && document.activeElement === $('search');
+      const request = async (params) => {
+        const response = await fetch('/api/instruments?' + new URLSearchParams(params), {credentials:'same-origin', signal});
         if (!response.ok) throw new Error('Catalog unavailable');
-        const body = await response.json();
-        if (mine !== searchGeneration || document.activeElement !== $('search')) return;
-        const items = (Array.isArray(body.items) ? body.items : []).map(o => ({ ticker: canonical(o.ticker), name: String(o.name || o.ticker) })).filter(o => o.ticker);
-        items.forEach(o => knownCatalog.set(o.ticker, o));
-        renderSuggestions(q, items, true);
+        return response.json();
+      };
+      const instruments = body => (Array.isArray(body.items) ? body.items : [])
+        .map(item => ({ticker:canonical(item.ticker),name:String(item.name || item.ticker)}))
+        .filter(item => item.ticker);
+      let body;
+      try {
+        body = await request({q,quick:'true'});
       } catch (_) {
-        if (mine === searchGeneration && document.activeElement === $('search')) renderSuggestions(q, cached(), true);
+        if (isCurrent()) renderSuggestions(q, cached(), true);
+        return;
+      }
+      if (!isCurrent()) return;
+      const items = instruments(body);
+      items.forEach(item => knownCatalog.set(item.ticker,item));
+      renderSuggestions(q, items, true);
+      if (!body.enrich) return;
+      try {
+        const details = await request({q});
+        if (!isCurrent() || details.warning) return;
+        const names = new Map(instruments(details).map(item => [item.ticker,item.name]));
+        matches.forEach((item,index) => {
+          const name = names.get(item.ticker);
+          if (!name) return;
+          item.name = name;
+          const option = document.getElementById('rc-option-'+index);
+          if (option) {
+            option.querySelector('.rc-option-name').textContent = name;
+            if (name !== item.ticker && !option.querySelector('.rc-option-ticker')) {
+              option.append(text('span',item.ticker,'rc-option-ticker'));
+            }
+          }
+        });
+      } catch (_) {
+        // The initial suggestions can still be selected if the optional names fail.
       }
     }, 200);
   }

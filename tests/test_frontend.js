@@ -91,6 +91,15 @@ async function ui() {
           await new Promise(resolve => heldCatalog.push(resolve));
           await reply(route, {items:[{ticker:'LATE US Equity',name:'Old response'}]}).catch(() => {}); return;
         }
+        if (url.searchParams.get('q') === 'crude test') {
+          if (url.searchParams.get('quick')) {
+            await reply(route,{items:[{ticker:'CO1 Comdty',name:'Brent future'}],enrich:true});
+          } else {
+            await new Promise(resolve=>heldCatalog.push(resolve));
+            await reply(route,{items:[{ticker:'CO1 Comdty',name:'Brent Crude Futures'}]}).catch(()=>{});
+          }
+          return;
+        }
         if (catalogFail) { await reply(route, {error:'Catalog offline'},503); return; }
         const q = url.searchParams.get('q').toLowerCase();
         await reply(route, {items:catalog.filter(o => (o.ticker+' '+o.name).toLowerCase().includes(q))}); return;
@@ -190,6 +199,18 @@ async function ui() {
     assert.equal(await page.inputValue('#rc-from'),shifted(new Date().toISOString().slice(0,10),'1m'));
     await page.click('[data-rc-range="5y"]');
     assert.equal(await page.inputValue('#rc-from'),shifted(new Date().toISOString().slice(0,10),'5y'));
+
+    await page.fill('#rc-search','crude test');
+    await page.getByRole('option',{name:/Brent future.*CO1 Comdty/}).waitFor();
+    assert.match(await page.getByRole('option').first().textContent(),/Brent future/);
+    await page.press('#rc-search','ArrowDown');
+    const activeSuggestion = await page.getAttribute('#rc-search','aria-activedescendant');
+    for(let i=0;i<30 && !heldCatalog.length;i++) await page.waitForTimeout(10);
+    assert.equal(heldCatalog.length,1,'the optional name request still waits');
+    heldCatalog.splice(0).forEach(resolve=>resolve());
+    await page.getByRole('option',{name:/Brent Crude Futures.*CO1 Comdty/}).waitFor();
+    assert.equal(await page.getAttribute('#rc-search','aria-activedescendant'),activeSuggestion,'name updates preserve keyboard selection');
+    await page.press('#rc-search','Escape');
 
     // Debounced server name search and remembered-catalog fallback.
     const beforeSearch = searches.length;
