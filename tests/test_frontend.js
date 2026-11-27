@@ -191,7 +191,7 @@ async function ui() {
     await page.press('#rc-search','Escape');
     assert.equal(await page.locator('#rc-settings').isVisible(),true);
     assert.equal(await page.locator('#rc-settings #rc-mode').count(),0,'change type moved out of the main toolbar');
-    assert.equal(await page.locator('.rc-price-header [aria-label="Rolling change type"]').count(),1,'rolling change buttons sit beside the price scale');
+    assert.equal(await page.locator('.rc-change-chart [aria-label="Rolling change type"]').count(),1,'rolling change buttons sit in the first rolling chart header');
     assert.equal(await page.locator('[data-rc-price-scale=raw]').getAttribute('aria-pressed'),'true');
     assert.equal(await page.locator('#rc-chart-first').isVisible(),false);
     await page.click('.jcap-range-more summary');

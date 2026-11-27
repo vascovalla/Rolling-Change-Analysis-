@@ -41,7 +41,7 @@ The first Analyze loads five years for shorter presets, ten years for 10Y, or th
 
 ## Price overlay scale
 
-The Price header groups the display controls together: **Price scale** (Price / % Change / Z-score) for the price chart, followed by **Rolling changes** (% Change / Absolute Change) for both rolling-change charts and the summary. Switching either group redraws from loaded prices, including during an in-progress update; it does not clear charts, cancel that update or fetch prices again. Both choices are saved in this browser.
+The Price header contains **Price scale** (Price / % Change / Z-score). The first rolling chart header contains the **Rolling changes** controls (% Change / Absolute Change) for both rolling charts and the summary. Switching either group redraws from loaded prices, including during an in-progress update; it does not clear charts, cancel that update or fetch prices again. Both choices are saved in this browser.
 
 Use the controls beside the Price chart: **Price**, **% Change**, **Z-score**. One selected instrument defaults to native price; multiple instruments default to % Change. An explicit choice is saved in this browser.
 
