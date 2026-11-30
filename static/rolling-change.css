@@ -42,6 +42,8 @@ button:disabled { cursor:wait; opacity:.55; }
 .rc-actions button { height:26px; padding:4px 12px; }
 .rc-loading { display:inline-flex; align-items:center; gap:7px; padding:5px 9px; border-radius:5px; background:#eef0fa; color:var(--navy); font-size:11px; font-weight:600; white-space:nowrap; }
 .rc-loading-icon { width:15px; height:15px; border:2px solid #acb3cf; border-top-color:var(--navy); border-radius:50%; animation:rc-loading-spin .8s linear infinite; }
+.rc-loading-background { background:transparent; color:var(--muted); }
+.rc-loading-background .rc-loading-icon { display:none; }
 @keyframes rc-loading-spin { to { transform:rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) { .rc-loading-icon { animation:none; } }
 #rc-tickers { display:flex; flex-wrap:wrap; gap:6px; margin:12px 0; }

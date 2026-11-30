@@ -580,7 +580,10 @@ async function ui() {
     assert.equal(calls.at(-1).searchParams.get('from'),new Date(Date.parse(shifted(new Date().toISOString().slice(0,10),'5y'))-381*86400000).toISOString().slice(0,10),'three-year chart still fetches five years plus warm-up');
     refreshing=true;
     await page.click('#rc-run');
-    await page.waitForFunction(()=>document.getElementById('rc-loading-label').textContent.includes('Loading prices'));
+    await page.waitForFunction(()=>document.getElementById('rc-loading-label').textContent.includes('Checking price history'));
+    assert.ok(await page.locator('#rc-loading').isVisible(),'background status remains visible');
+    assert.equal(await page.locator('.rc-loading-icon').isVisible(),false,'a background check does not spin once both series are visible');
+    assert.equal(await page.getAttribute('#rc-results','aria-busy'),'false');
     await page.click('#rc-cancel'); refreshing=false;
     await page.click('[data-rc-range="2y"]');
     assert.ok((await charts()).every(chart=>chart!==null),'cancelling a refresh preserves previously loaded charts');
@@ -623,6 +626,8 @@ async function ui() {
     const coldNvda=await page.evaluate(()=>{const c=Chart.getChart(document.getElementById('rc-chart-price'));return {empty:c.data.datasets[1].data.every(v=>v===null),axis:c.options.scales.y1.display,note:document.getElementById('rc-price-note').textContent};});
     assert.equal(coldNvda.empty,true); assert.equal(coldNvda.axis,false,'missing NVDA data has no misleading 0–1 axis');
     assert.match(coldNvda.note,/NVDA US Equity.*Loading prices/);
+    assert.ok(await page.locator('.rc-loading-icon').isVisible(),'spinner stays visible while a price series is missing');
+    assert.match(await page.getAttribute('#rc-loading','title'),/NVDA US Equity/);
     await page.fill('#rc-corr-summary-count-0','0'); await page.locator('#rc-corr-summary-count-0').dispatchEvent('change');
     await ready(); refreshing=false; nvdaCold=false;
     assert.equal(await page.evaluate(()=>Chart.getChart(document.getElementById('rc-chart-price')).data.datasets[1].data.some(Number.isFinite)),true,'prices still update while a summary column is invalid');

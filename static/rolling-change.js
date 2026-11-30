@@ -340,7 +340,22 @@
     $('cancel').hidden = !loading;
     $('loading').hidden = !loading;
     $('results').setAttribute('aria-busy', String(loading));
-    if (loading) $('loading-label').textContent = 'Requesting prices…';
+    if (loading) {
+      $('loading').classList.remove('rc-loading-background');
+      $('loading').removeAttribute('title');
+      $('loading-label').textContent = 'Requesting prices…';
+    }
+  }
+  function showPriceUpdateProgress(pending) {
+    const from = $('from').value, to = $('to').value;
+    const missing = pending.filter(ticker =>
+      !(history[ticker] || []).some(row => row.date >= from && row.date <= to));
+    const background = missing.length === 0;
+    $('loading').classList.toggle('rc-loading-background', background);
+    const label = background ? 'Checking price history…' : 'Loading prices…';
+    if ($('loading-label').textContent !== label) $('loading-label').textContent = label;
+    $('loading').title = missing.length ? 'Waiting for '+missing.join(', ') : 'Available prices are displayed.';
+    $('results').setAttribute('aria-busy', String(!background));
   }
   function invalidate() {
     generation++; if (controller) controller.abort();
@@ -747,8 +762,9 @@
               if (JSON.stringify(rows) !== JSON.stringify(history[ticker])) { history[ticker] = rows; changed = true; }
             });
             if (changed || !charts.length) draw();
-            if (body.status === 'refreshing') $('loading-label').textContent = 'Loading prices…';
-            if (body.status !== 'refreshing') {
+            const refreshing = body.status === 'refreshing';
+            showPriceUpdateProgress(wanted.slice(refreshing ? i : i + batch.length));
+            if (!refreshing) {
               answeredBatches++; failures.push(...(body.errors || [])); break;
             }
             if (!body.job || Date.now() - started > 600000) throw new Error('Price update is still running; saved prices remain visible. Select Analyze again shortly.');
@@ -764,6 +780,7 @@
           if (mine !== generation || e.name === 'AbortError') return;
           const message = e.name === 'TimeoutError' ? 'Price request timed out.' : e.message;
           failures.push(batch.join(', ') + ': ' + message);
+          showPriceUpdateProgress(wanted.slice(i + batch.length));
         }
       }
       if (mine !== generation) return;
