@@ -116,10 +116,10 @@ def create_app(history=None, agent=None, resolver=None):
     def history_route(request: Request, tickers: str = Query(..., max_length=8000),
                       start: str = Query(..., alias='from', max_length=10),
                       end: str = Query(..., alias='to', max_length=10),
-                      job: str | None = Query(None, max_length=64), predecessor: bool = False):
+                      job: str | None = Query(None, max_length=64), predecessor: bool = False, cache_only: bool = False):
         try:
             names = [t.strip() for t in tickers.split(',') if t.strip()]
-            result = request.app.state.history.request(names, start, end, job, predecessor=predecessor)
+            result = request.app.state.history.request(names, start, end, job, predecessor=predecessor, cache_only=cache_only)
             return {**result, 'data': {
                 t: {'dates': series['dates'], 'last': series['values']}
                 for t, series in result['data'].items()}}

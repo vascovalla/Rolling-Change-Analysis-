@@ -38,10 +38,10 @@ def service(connect, fetch, seed=None, mirror=None):
 
 
 class FakeHistory:
-    def request(self, tickers, start, end, job=None, predecessor=False):
+    def request(self, tickers, start, end, job=None, predecessor=False, cache_only=False):
         if tickers == ['BAD']:
             raise ValueError('Invalid history range')
-        self.args = tickers, start, end, job, predecessor
+        self.args = tickers, start, end, job, predecessor, cache_only
         return {'ok': True, 'status': 'cached', 'data': {'A': {'dates': ['2026-10-23'], 'values': [0]}}}
 
     def instruments(self, query):
@@ -64,7 +64,7 @@ def test_history_http_contract_and_auth(monkeypatch):
         response = client.get(url, auth=('analyst', 'test-password'))
         assert response.status_code == 200
         assert response.json()['data']['A'] == {'dates': ['2026-10-23'], 'last': [0]}
-        assert history.args == (['A', 'B'], '2026-10-22', '2026-10-23', 'abc', True)
+        assert history.args == (['A', 'B'], '2026-10-22', '2026-10-23', 'abc', True, False)
         assert 'no-store' in response.headers['cache-control']
         assert client.get('/api/instruments?q=A', auth=('analyst', 'test-password')).json()['items'] == [{'ticker': 'A', 'name': 'A'}]
 
@@ -243,6 +243,10 @@ def test_saved_prices_fill_only_missing_dates(tmp_path, connect):
         return {'A US Equity': [{'date': start, 'PX_LAST': 11}]}
     s = service(connect, fetch, seed)
     s.seed()
+    cached = s.request(['A US Equity'], '2026-10-19', '2026-10-21', cache_only=True)
+    assert cached['status'] == 'cached'
+    assert cached['data']['A US Equity']['values'] == [10, 12]
+    assert 'job' not in cached and not calls
     assert s.fill(['A US Equity'], '2026-10-19', '2026-10-21') == []
     assert calls == [(['A US Equity'], '2026-10-20', '2026-10-20')]
     assert s.read(['A US Equity'], '2026-10-19', '2026-10-21')['A US Equity']['values'] == [10, 11, 12]
@@ -401,86 +405,26 @@ def test_unrelated_cache_rewrite_cannot_finalize_same_provisional_bar(tmp_path, 
     s.seed()
     assert s.gaps(['A'], '2026-10-26', '2026-10-26') == {'A': [['2026-10-26', '2026-10-26']]}
 
-def test_predecessor_cached_weekend_and_exact_boundary(tmp_path, connect):
+def test_live_history_stays_inside_requested_dates_even_for_new_assets(connect):
     calls = []
-    def fetch(names, a, b):
-        calls.append((names, a, b))
-        return {t: [{'date': a, 'PX_LAST': 100}] for t in names}
-    s = service(connect, fetch)
-    s.fill(['A'], '2025-10-24', '2025-10-24')
-    calls.clear()
-    assert s.fill_predecessors(['A'], '2025-10-26') == []
-    assert not calls
-    assert s.read(['A'], '2025-10-26', '2025-10-26', predecessor=True)['A']['dates'] == ['2025-10-24']
-    assert s.read(['A'], '2025-10-26', '2025-10-26')['A']['dates'] == []
-    assert s.fill_predecessors(['A'], '2025-10-24') == []
-    assert not calls
+    def fetch(names, start, end):
+        calls.append((names, start, end))
+        return {name: [{'date': '2026-04-02', 'PX_LAST': 25}] for name in names}
 
-def test_predecessor_search_fills_between_old_cache_and_boundary(tmp_path, connect):
-    calls = []
-    bars = [{'date': '2025-09-01', 'PX_LAST': 90}, {'date': '2025-10-10', 'PX_LAST': 100}]
-    def fetch(names, a, b):
-        calls.append((a, b))
-        return {t: [r for r in bars if a <= r['date'] <= b] for t in names}
     s = service(connect, fetch)
-    s.fill(['A'], '2025-09-01', '2025-09-01')
-    s.fill_predecessors(['A'], '2025-10-26')
-    assert s.read(['A'], '2025-10-26', '2025-10-26', predecessor=True)['A']['values'] == [100]
-    count = len(calls)
-    s.fill_predecessors(['A'], '2025-10-26')
-    assert len(calls) == count
-    assert s.read(['A'], '2025-09-01', '2025-09-01')['A']['values'] == [90]
-
-def test_predecessor_missing_cache_expands_and_batches(tmp_path, connect):
-    calls = []
-    def fetch(names, a, b):
-        calls.append((names, a, b))
-        return {t: ([{'date': '2025-10-10', 'PX_LAST': 100}] if a <= '2025-10-10' <= b else []) for t in names}
-    s = service(connect, fetch)
-    names = ['T' + str(i) for i in range(25)]
-    s.fill_predecessors(names, '2025-10-26')
-    assert max(len(c[0]) for c in calls) <= 12
-    assert all(v['values'] == [100] for v in s.read(names, '2025-10-26', '2025-10-26', predecessor=True).values())
-
-def test_predecessor_outage_stops_without_unbounded_retries(tmp_path, connect):
-    calls = []
-    def fetch(*args):
-        calls.append(args)
-        raise RuntimeError('offline')
-    s = service(connect, fetch)
-    assert 'unavailable' in s.fill_predecessors(['A'], '2025-10-26')[0]
-    assert len(calls) == 1
-
-def test_request_returns_fetched_predecessor_on_poll(tmp_path, connect):
-    bars = [{'date': '2025-10-24', 'PX_LAST': 100}]
-    s = service(connect, lambda names, a, b: {t: [r for r in bars if a <= r['date'] <= b] for t in names})
-    result = s.request(['A'], '2025-10-26', '2025-10-26', predecessor=True)
+    start, end = '2025-11-24', '2026-04-03'
+    # The legacy predecessor flag may read a cached predecessor, but cannot
+    # extend the live fetch. This asset has no cached close before the range.
+    result = s.request(['NEW'], start, end, predecessor=True)
     deadline = time.monotonic() + 3
     while result['status'] == 'refreshing' and time.monotonic() < deadline:
         time.sleep(.01)
-        result = s.request(['A'], '2025-10-26', '2025-10-26', job=result['job'], predecessor=True)
-    assert result['status'] != 'refreshing'
-    assert result['data']['A'] == {'dates': ['2025-10-24'], 'values': [100]}
-
-def test_predecessor_refreshes_provisional_close(tmp_path, connect):
-    calls = []
-    def fetch(names, a, b):
-        calls.append((a, b))
-        return {'A': [{'date': '2026-10-23', 'PX_LAST': 12}]}
-    s = service(connect, fetch)
-    with s.connect() as c:
-        c.execute('INSERT INTO daily_prices VALUES (%s,%s,%s,%s,%s,%s)', ('A', 'PX_LAST', '2026-10-23', 10, NOW - 172800, 1))
-    s.fill_predecessors(['A'], '2026-10-25')
-    assert calls == [('2026-10-23', '2026-10-23')]
-    assert s.read(['A'], '2026-10-25', '2026-10-25', predecessor=True)['A']['values'] == [12]
-
-def test_predecessor_one_bad_ticker_does_not_block_healthy_long_gap(tmp_path, connect):
-    def fetch(names, a, b):
-        return {t: ([{'date': '2025-10-10', 'PX_LAST': 100}] if a <= '2025-10-10' <= b else []) for t in names if t != 'BAD'}
-    s = service(connect, fetch)
-    errors = s.fill_predecessors(['BAD', 'GOOD'], '2025-10-26')
-    assert 'No valid provider response for BAD' in errors
-    assert s.read(['GOOD'], '2025-10-26', '2025-10-26', predecessor=True)['GOOD']['values'] == [100]
+        result = s.request(['NEW'], start, end, job=result['job'], predecessor=True)
+    assert result['status'] == 'partial'
+    assert result['data']['NEW'] == {'dates': ['2026-04-02'], 'values': [25]}
+    assert calls == [(['NEW'], start, end)]
+    assert s.request(['NEW'], start, end)['data'] == result['data']
+    assert len(calls) == 1
 
 
 def test_explicit_import_reports_affected_rows(connect, tmp_path):

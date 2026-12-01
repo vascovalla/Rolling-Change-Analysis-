@@ -157,3 +157,12 @@ button:disabled { cursor:wait; opacity:.55; }
 .rc-summary-controls select { font:inherit; }
 
 .rc-main-assets { display:flex; flex-wrap:wrap; align-items:center; gap:5px; margin:10px 0 4px; max-height:88px; overflow-y:auto; padding:2px; }
+
+#rc-saved { margin:0 0 24px; }
+#rc-saved-title { margin:0; font-size:15px; }
+#rc-saved-list { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.rc-saved-chart { min-width:0; margin-top:12px; }
+.rc-saved-details { margin:8px 0; font-size:11px; color:var(--muted); overflow-wrap:anywhere; }
+.rc-saved-chart .rc-chart-body { height:220px; }
+.rc-saved-chart .rc-drawdown-body { height:140px; }
+@media(max-width:1050px) { #rc-saved-list { grid-template-columns:minmax(0,1fr); } }

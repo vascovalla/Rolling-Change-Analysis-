@@ -72,6 +72,7 @@ async function ui() {
   let browser;
   let fail = false, refreshing = false, hold = false, catalogFail = false, stale = false, boundary = false, gaps = false, nvdaCold = false, lateListing = false;
   let heldHistory = [], heldCatalog = [];
+  let holdSaved = false, savedPriceBump = 0;
   const fixture = { dates: [], last: [] };
   for (let d = new Date('2024-12-30T00:00:00Z'), i = 0; d <= new Date('2026-10-26T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 1), i++) {
     if (![0, 6].includes(d.getUTCDay())) { fixture.dates.push(d.toISOString().slice(0, 10)); fixture.last.push(100 + i / 10); }
@@ -107,7 +108,9 @@ async function ui() {
       if (url.pathname !== '/api/history') { unexpected.push(url.pathname); await route.abort(); return; }
       calls.push(url);
       const snapshot = { fail, refreshing, boundary, nvdaCold, lateListing };
-      if (hold) await new Promise(resolve => heldHistory.push(resolve));
+      if (hold || (holdSaved && url.searchParams.get('from')==='2026-01-01')) {
+        await new Promise(resolve => heldHistory.push(resolve));
+      }
       if (snapshot.fail) { await reply(route,{error:'Provider offline'},503).catch(() => {}); return; }
       const data = {};
       for (const ticker of url.searchParams.get('tickers').split(',')) {
@@ -118,10 +121,10 @@ async function ui() {
         const visible = rows.filter(r=>!(snapshot.lateListing && ticker==='MAGS US Equity' && r.date<'2026-01-05') && r.date>=from && r.date<=to && !(gaps && ticker==='SPX Index' && r.date==='2026-09-15'));
         const predecessor = rows.filter(r=>r.date<from).at(-1);
         if (url.searchParams.get('predecessor')==='1' && predecessor) visible.unshift(predecessor);
-        data[ticker] = {dates:visible.map(r=>r.date),last:visible.map(r=>r.value)};
+        data[ticker] = {dates:visible.map(r=>r.date),last:visible.map(r=>r.value+(r.date==='2026-10-26' ? savedPriceBump : 0))};
       }
       const polling = snapshot.refreshing && !url.searchParams.has('job');
-      const gapNotice = snapshot.refreshing && url.searchParams.has('job') && url.searchParams.get('from')<'2020-01-01';
+      const gapNotice = snapshot.refreshing && url.searchParams.has('job') && url.searchParams.get('from')==='2020-01-01';
       await reply(route,{ok:true,status:polling ? 'refreshing' : gapNotice ? 'partial' : 'cached',job:'mock-job',data,
         errors:gapNotice ? ['Price gaps remain for SPX Index; saved available prices. Missing dates will be checked again later.'] : []}).catch(() => {});
     });
@@ -246,8 +249,8 @@ async function ui() {
     await analyze();
     assert.equal(await page.textContent('#rc-status'),'','successful loads have no status description');
     assert.equal(calls[0].pathname,'/api/history');
-    assert.equal(calls[0].searchParams.get('predecessor'),'1');
-    assert.equal(calls[0].searchParams.get('from'),'2024-12-16');
+    assert.equal(calls[0].searchParams.has('predecessor'),false);
+    assert.equal(calls[0].searchParams.get('from'),'2026-01-01');
     assert.equal(calls[0].searchParams.get('range'),'1');
     assert.equal(calls[0].searchParams.get('to'),'2026-10-26');
     let info = await charts(); assert.ok(info.every(c=>c.count===3));
@@ -302,7 +305,7 @@ async function ui() {
     assert.equal(await page.locator('.rc-correlation-table tbody tr').count(),4,'both tables include the main-asset pairs');
     assert.deepEqual(await page.locator('.rc-correlation-table').last().locator('thead th').allTextContents(),['Main asset','Asset','1M','3M','6M']);
     assert.ok((await page.locator('.rc-correlation-table').first().locator('tbody tr').first().locator('td').allTextContents()).slice(2).every(v=>Number(v)===1),'fixed horizon correlations show current values');
-    assert.ok((await page.locator('.rc-correlation-table').last().locator('tbody tr').first().locator('td').allTextContents()).slice(2).every(v=>v==='50'),'identical correlations rank at the median rather than numerical noise');
+    assert.ok((await page.locator('.rc-correlation-table').last().locator('tbody tr').first().locator('td').allTextContents()).slice(2).every(v=>v==='—'),'a full-range correlation has no earlier equal-sized sample in the selected dates');
     assert.match(await page.locator('#rc-correlation-summary').getAttribute('title'),/Percentile history: \d{4}-\d{2}-\d{2} to \d{4}-\d{2}-\d{2}/);
     assert.match(await page.locator('.rc-correlation-table').last().locator('tbody td').nth(2).getAttribute('title'),/valid daily correlations/);
     const correlationLayout=await page.evaluate(()=>{
@@ -361,7 +364,7 @@ async function ui() {
     await page.selectOption('#rc-correlation-period','252');
     await analyze();
     assert.equal(await page.textContent('#rc-title-second'),'Rolling 2 weeks change');
-    assert.ok(calls.at(-1).searchParams.get('from')<'2025-01-01','long correlation window requests extra warm-up');
+    assert.equal(calls.at(-1).searchParams.get('from'),'2026-01-01','long correlation uses the same requested range');
     await page.selectOption('#rc-second','3m');
     await page.selectOption('#rc-first','1m'); await page.selectOption('#rc-correlation-period','63');
     await analyze();
@@ -464,14 +467,14 @@ async function ui() {
     assert.ok((await charts()).every(c=>c===null));
     assert.equal(await page.textContent('#rc-status'),'Select tickers to view rolling change analysis');
 
-    // Browser regression for a holiday predecessor outside the nominal request start.
+    // Out-of-range closes are not requested as a rolling baseline.
     boundary = true; await add('AAPL US Equity');
     await page.fill('#rc-from','2026-01-05'); await page.fill('#rc-to','2026-01-06');
     await page.selectOption('#rc-first','1m'); await page.click('[data-rc-change-mode=abs]'); await analyze();
     const twelveMonth = page.locator('.rc-summary-table tbody tr').nth(3);
-    assert.deepEqual(await twelveMonth.locator('td').allTextContents(),['+11.0','0']);
-    assert.match(await twelveMonth.locator('td').last().getAttribute('title'),/^2 valid observations/);
-    assert.equal(calls.at(-1).searchParams.get('from'),'2025-01-05');
+    assert.deepEqual(await twelveMonth.locator('td').allTextContents(),['—','—']);
+    assert.match(await twelveMonth.locator('td').last().getAttribute('title'),/^0 valid observations/);
+    assert.equal(calls.at(-1).searchParams.get('from'),'2026-01-05');
     boundary = false;
 
     // Reload restores only this app's namespace and all selected controls.
@@ -494,7 +497,7 @@ async function ui() {
     assert.equal(await page.locator('[data-rc-price-scale=rebase]').count(),0);
     await page.click('[data-rc-price-scale=raw]');
     await page.click('[data-rc-range="5y"]'); await analyze();
-    assert.equal(calls.at(-1).searchParams.get('from'),shifted(shifted(new Date().toISOString().slice(0,10),'5y'),'1y'));
+    assert.equal(calls.at(-1).searchParams.get('from'),shifted(new Date().toISOString().slice(0,10),'5y'));
     assert.equal(await page.locator('[data-rc-range="5y"]').count(),1,'All preset is available');
     if (process.env.RC_PREVIEW_DIR) {
       fs.mkdirSync(process.env.RC_PREVIEW_DIR,{recursive:true});
@@ -545,7 +548,7 @@ async function ui() {
     assert.equal(await page.locator('[data-rc-range="5y"].active').count(),1,'reset selects five years');
     assert.equal(calls.length,beforeClearDates,'clear dates does not fetch');
     await analyze();
-    assert.equal(calls.at(-1).searchParams.get('from'),new Date(Date.parse(shifted(new Date().toISOString().slice(0,10),'5y'))-381*86400000).toISOString().slice(0,10),'blank calendars use 18-month display plus lookback');
+    assert.equal(calls.at(-1).searchParams.get('from'),shifted(new Date().toISOString().slice(0,10),'5y'),'default preset requests five years');
     assert.equal(await page.inputValue('#rc-from'),shifted(new Date().toISOString().slice(0,10),'5y'),'analysis keeps the selected dates visible');
     gaps = true;
     await page.click('#rc-clear'); await paste('AAPL US Equity\nSPX Index'); await analyze();
@@ -577,7 +580,7 @@ async function ui() {
     await page.click('[data-rc-range="3y"]');
     assert.equal(calls.length,featureFetches,'three-year view reuses the five-year data');
     await analyze();
-    assert.equal(calls.at(-1).searchParams.get('from'),new Date(Date.parse(shifted(new Date().toISOString().slice(0,10),'5y'))-381*86400000).toISOString().slice(0,10),'three-year chart still fetches five years plus warm-up');
+    assert.equal(calls.at(-1).searchParams.get('from'),shifted(new Date().toISOString().slice(0,10),'3y'),'the three-year preset only requests three years');
     refreshing=true;
     await page.click('#rc-run');
     await page.waitForFunction(()=>document.getElementById('rc-loading-label').textContent.includes('Checking price history'));
@@ -593,7 +596,7 @@ async function ui() {
     await page.waitForFunction(()=>document.getElementById('rc-run').disabled);
     assert.ok((await charts()).every(chart=>chart!==null),'existing prices stay visible during expansion');
     assert.equal(calls.length,beforeExpansion+1,'wider custom range starts an automatic request');
-    assert.ok(calls.at(-1).searchParams.get('from')<'2020-01-01','wider request includes calculation lookback');
+    assert.equal(calls.at(-1).searchParams.get('from'),'2020-01-01','wider request begins on the selected date');
     await page.click('[data-rc-range="2y"]');
     assert.equal(calls.length,beforeExpansion+1,'narrowing during expansion reuses loaded prices without another request');
     hold=false; heldHistory.splice(0).forEach(resolve=>resolve());
@@ -608,7 +611,7 @@ async function ui() {
     const tenYearStart = shifted(shifted(tenYearEnd,'5y'),'5y');
     assert.equal(await page.inputValue('#rc-from'),tenYearStart);
     assert.equal(calls.length,beforeExpansion+3,'10Y automatically loads the expanded range');
-    assert.equal(Date.parse(tenYearEnd)-Date.parse(calls.at(-1).searchParams.get('from')),4000*86400000);
+    assert.equal(calls.at(-1).searchParams.get('from'),tenYearStart);
     const timelineStart = page.getByRole('slider',{name:'Timeline start date'});
     await timelineStart.press('ArrowRight');
     const nextDay = new Date(Date.parse(tenYearStart)+86400000).toISOString().slice(0,10);
@@ -676,8 +679,7 @@ async function ui() {
     assert.equal(await page.evaluate(()=>window.priceBeforeSummaryUnit===Chart.getChart(document.getElementById('rc-chart-price'))),true,'summary unit changes leave Price untouched');
     await page.click('[data-corr-summary-unit="y"]'); await ready();
     assert.deepEqual(await windowHeaders(),['Main asset','Asset','1Y','3Y','6Y']);
-    assert.equal(calls.length,beforeSummaryUnits+1,'long year windows load extra history automatically');
-    assert.equal(calls.at(-1).searchParams.get('from'),new Date(Date.parse(new Date().toISOString().slice(0,10))-4000*86400000).toISOString().slice(0,10),'extra history stays within the data service limit');
+    assert.equal(calls.length,beforeSummaryUnits,'long year windows use the existing data without requesting more');
     await page.click('[data-corr-summary-unit="m"]');
     for(const [index,count] of [2,4,9].entries()) {await page.fill('#rc-corr-summary-count-'+index,String(count));await page.locator('#rc-corr-summary-count-'+index).dispatchEvent('change');}
     assert.deepEqual(await windowHeaders(),['Main asset','Asset','2M','4M','9M']);
@@ -701,11 +703,53 @@ async function ui() {
     assert.equal(await page.inputValue('#rc-summary-period'),'1y'); assert.equal(await page.inputValue('#rc-correlation-summary-period'),'2y','separate history settings survive reload');
     assert.equal(await page.inputValue('#rc-corr-summary-count-0'),'2','custom correlation windows survive reload');
     assert.equal(await page.getAttribute('[data-corr-summary-unit="m"]','aria-pressed'),'true');
+    await page.fill('#rc-from','2026-01-01'); await page.fill('#rc-to','2026-10-26');
+    await analyze();
+    await page.getByRole('button',{name:'Save Price chart',exact:true}).click({timeout:3000});
+    await page.getByRole('button',{name:'Save first rolling change chart',exact:true}).click();
+    const savedSection = page.getByRole('region',{name:'Saved Charts'});
+    const savedCards = savedSection.locator('.rc-saved-chart');
+    assert.equal(await savedCards.count(),2);
+    assert.equal(await savedCards.first().locator('canvas').count(),2,'saved Price includes Drawdown');
+    assert.equal(await savedSection.getByRole('button',{name:'Refresh',exact:true}).count(),1);
+    const beforeReopen = calls.length;
+    await page.reload();
+    await savedSection.getByRole('button',{name:'Refresh',exact:true}).waitFor();
+    await page.waitForFunction(()=>document.querySelectorAll('.rc-saved-chart canvas').length===3);
+    assert.equal(await savedCards.count(),2,'saved charts survive reload');
+    assert.equal(calls.length,beforeReopen+1,'opening saves with matching dates uses one cache request');
+    assert.equal(calls.at(-1).searchParams.get('cache_only'),'1','reopening charts reads the cache only');
+    const savedLastPrice = async () => savedCards.first().locator('canvas').first().evaluate(canvas=>Chart.getChart(canvas)?.data.datasets[0].data.at(-1));
+    await page.waitForFunction(()=>Number.isFinite(Chart.getChart(document.querySelector('.rc-saved-chart canvas'))?.data.datasets[0].data.at(-1)));
+    const previousPrice = await savedLastPrice();
+    savedPriceBump = 25;
+    const beforeRefresh = calls.length;
+    await savedSection.getByRole('button',{name:'Refresh',exact:true}).click();
+    await page.waitForFunction(()=>!document.getElementById('rc-saved-refresh').disabled);
+    assert.equal(calls.length,beforeRefresh+1,'one Refresh updates charts with matching dates together');
+    assert.equal(calls.at(-1).searchParams.has('cache_only'),false);
+    assert.ok(await savedLastPrice()>previousPrice,'Refresh redraws the saved chart with new prices');
+    await page.fill('#rc-from','2026-03-01'); await page.fill('#rc-to','2026-06-01');
+    const beforeAnalyzeSaved = calls.length;
+    holdSaved = true;
+    await analyze();
+    assert.equal(await page.locator('#rc-saved-refresh').isDisabled(),true,'Analyze finishes while saved charts are still updating');
+    await page.waitForFunction(()=>document.getElementById('rc-saved-status').textContent.includes('Refreshing'));
+    holdSaved = false;
+    heldHistory.splice(0).forEach(resolve=>resolve());
+    await page.waitForFunction(()=>!document.getElementById('rc-saved-refresh').disabled);
+    assert.equal(calls.length,beforeAnalyzeSaved+2,'Analyze also refreshes saved charts using their own range');
+    assert.ok(calls.slice(beforeAnalyzeSaved).some(call=>call.searchParams.get('from')==='2026-03-01'));
+    assert.ok(calls.slice(beforeAnalyzeSaved).some(call=>call.searchParams.get('from')==='2026-01-01'));
+    await savedCards.first().getByRole('button',{name:'Remove',exact:true}).click();
+    assert.equal(await savedCards.count(),1);
+    await page.reload();
+    await page.waitForFunction(()=>document.querySelectorAll('.rc-saved-chart').length===1);
     assert.deepEqual(unexpected,[]); assert.deepEqual(pageErrors,[]);
     assert.deepEqual([...served].sort(),[...allowed].sort());
-    assert.ok(calls.every(url=>url.searchParams.get('predecessor')==='1'));
+    assert.ok(calls.every(url=>!url.searchParams.has('predecessor')));
     assert.equal(require('node:crypto').createHash('sha256').update(fs.readFileSync(path.join(root,'chart.min.js'))).digest('hex'),'d2af8974e95271638772e9e9524db5b9a6f58d6ec2d5d781400447b4a31c681e','v1168 vendored Chart.js and license preserved byte for byte');
-    console.log('PASS: pure math incl. predecessor summary; Edge actual-file startup, debounced search, stale guards, catalog fallback, paste, 3 charts, modes, horizons, summary, missing prices, provider failure, cache-first polling, cancel/clear, mobile, local restore, 100+1 batching; no live API calls.');
+    console.log('PASS: pure math incl. predecessor summary; Edge actual-file startup, debounced search, stale guards, catalog fallback, paste, 3 charts, modes, horizons, summary, missing prices, provider failure, cache-first polling, cancel/clear, mobile, local restore, 100+1 batching, saved chart persistence and background refresh; no live API calls.');
   } finally {
     heldHistory.splice(0).forEach(r=>r()); heldCatalog.splice(0).forEach(r=>r());
     if (browser) await browser.close();

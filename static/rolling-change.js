@@ -213,9 +213,6 @@
         sampleFrom:sample[0]?.date || null, sampleTo:sample.at(-1)?.date || null };
     });
   }
-  function dataRangeFor(preset, from, to, today) {
-    return preset === 'custom' || preset === '10y' ? {from,to} : {from:shifted(today,'5y'),to:today};
-  }
   function summaryRangeFor(loaded, period) {
     return {from:[loaded.from,shifted(loaded.to,period)].sort().at(-1),to:loaded.to};
   }
@@ -228,11 +225,11 @@
     });
   }
   // Export pure calculations for deterministic tests without a browser or live feed.
-  if (typeof module !== 'undefined' && module.exports) module.exports = { canonical, shifted, normalize, rolling, percentile, summary, priceOverlay, rollingCorrelation, percentileColor, forwardFill, correlationSummary, drawdown, dataRangeFor, summaryRangeFor, correlationWindowSpecs, correlationPairs };
+  if (typeof module !== 'undefined' && module.exports) module.exports = { canonical, shifted, normalize, rolling, percentile, summary, priceOverlay, rollingCorrelation, percentileColor, forwardFill, correlationSummary, drawdown, summaryRangeFor, correlationWindowSpecs, correlationPairs };
   if (!root.document) return;
   const $ = id => document.getElementById('rc-' + id);
   let selected = [], history = {}, charts = [], initialized = false, matches = [], active = -1, generation = 0, controller, range = '5y', loadedRange = null, reusableRange = null, activeHistoryRange = null, restoredDates = null;
-  let corrSummaryUnit='m', corrSummaryCounts={d:[1,3,6],w:[1,3,6],m:[1,3,6],y:[1,3,6]}, corrSummaryInvalid=false, requestedCorrelationDays=0, pendingSummaryHistory=false;
+  let corrSummaryUnit='m', corrSummaryCounts={d:[1,3,6],w:[1,3,6],m:[1,3,6],y:[1,3,6]}, corrSummaryInvalid=false;
   const colors = ['#4e79a7', '#f28e2b', '#59a14f', '#e15759', '#b07aa1', '#76b7b2', '#edc949', '#af7aa1'];
   const text = (tag, content, cls) => { const e = document.createElement(tag); e.textContent = content; if (cls) e.className = cls; return e; };
   const zeroBaseline = { id: 'rcZeroBaseline', afterDraw(chart) {
@@ -310,6 +307,7 @@
     const labels = Chart.getChart($('chart-price'))?.data.labels || [];
     const style = getComputedStyle(document.documentElement);
     drawCorrelation(labels, style.getPropertyValue('--muted').trim(), style.getPropertyValue('--border').trim());
+    updateSaveButtons();
     updateTitles();
   }
   function periodValue(id) {
@@ -363,7 +361,7 @@
     clearCorrelationTables(); $('correlation-summary').removeAttribute('title');
     $('summary-period').title = ''; $('correlation-summary-period').title = ''; $('run').title = '';
     $('price-note').textContent = ''; $('price-note').dataset.warning = '';
-    history = {}; loadedRange = null; reusableRange = null; activeHistoryRange = null; pendingSummaryHistory=false; destroy(); $('results').classList.add('rc-results-empty'); updateTitles(); setPriceLoading(false);
+    history = {}; loadedRange = null; reusableRange = null; activeHistoryRange = null; destroy(); updateSaveButtons(); $('results').classList.add('rc-results-empty'); updateTitles(); setPriceLoading(false);
     $('status').textContent = selected.length ? 'Ready. Select Analyze to use saved prices and fill missing dates.' : 'Select tickers to view rolling change analysis';
   }
   function renderSuggestions(q, items, allowDirect = false) {
@@ -466,10 +464,14 @@
     $('title-correlation').textContent = 'Rolling correlation · ' + correlationWindow;
   }
   function destroy() { charts.forEach(c => c.destroy()); charts = []; }
+  function pricesInRange(ticker) {
+    const from = $('from').value, to = $('to').value;
+    return (history[ticker] || []).filter(row => row.date >= from && row.date <= to);
+  }
   function drawSummary(from, to, mode) {
     const container = $('summary-tables'); container.replaceChildren();
     for (const ticker of selected) {
-      const result = summary(history[ticker] || [], from, to, mode);
+      const result = summary(pricesInRange(ticker), from, to, mode);
       const card = text('section', '', 'rc-summary-card');
       card.append(text('h4', ticker));
       card.title = result.date ? 'As of ' + result.date : 'No prices in selected range';
@@ -500,7 +502,7 @@
     if(corrSummaryInvalid) return;
     const specs=correlationWindowSpecs(corrSummaryUnit,corrSummaryCounts[corrSummaryUnit]);
     const pairs=correlationPairs(selected,mainCorrelationAsset()).map(pair=>({...pair,
-      periods:correlationSummary(history[pair.left] || [],history[pair.right] || [],from,to,specs.map(window=>window.days))}));
+      periods:correlationSummary(pricesInRange(pair.left),pricesInRange(pair.right),from,to,specs.map(window=>window.days))}));
     if (!pairs.length) return;
     for (const ranked of [false,true]) {
       const table=container.querySelectorAll('table')[ranked?1:0];
@@ -547,16 +549,11 @@
     const counts=[0,1,2].map(index=>Number($('corr-summary-count-'+index).value));
     try { correlationWindowSpecs(corrSummaryUnit,counts); }
     catch(error) {
-      corrSummaryInvalid=true; pendingSummaryHistory=false; [0,1,2].forEach(index=>{const input=$('corr-summary-count-'+index);input.setAttribute('aria-invalid',String(!input.validity.valid || !input.value));}); $('corr-summary-error').textContent=error.message; $('corr-summary-error').hidden=false;
+      corrSummaryInvalid=true; [0,1,2].forEach(index=>{const input=$('corr-summary-count-'+index);input.setAttribute('aria-invalid',String(!input.validity.valid || !input.value));}); $('corr-summary-error').textContent=error.message; $('corr-summary-error').hidden=false;
       clearCorrelationTables(); $('correlation-summary').removeAttribute('title'); return;
     }
     corrSummaryCounts[corrSummaryUnit]=counts; [0,1,2].forEach(index=>$('corr-summary-count-'+index).setAttribute('aria-invalid','false')); corrSummaryInvalid=false; $('corr-summary-error').hidden=true;
     updateSummaryColumnLabels(); save(); drawSummaries();
-    const needed=Math.max(...correlationWindowSpecs(corrSummaryUnit,counts).map(window=>window.days));
-    if(loadedRange && selected.length>1 && needed>requestedCorrelationDays) {
-      if($('run').disabled) pendingSummaryHistory=true;
-      else analyze();
-    }
   }
   function drawSummaries() {
     if (!loadedRange) return;
@@ -569,17 +566,94 @@
     drawSummary(rollingSample.from,rollingSample.to,changeMode);
     drawCorrelationSummary(correlationSample.from,correlationSample.to);
   }
-  function drawDrawdown(labels, from, to, muted, grid) {
-    $('chart-drawdown').parentElement.style.minWidth=$('chart-price').parentElement.style.minWidth;
+  function renderDrawdown(canvas, priceCanvas, labels, selected, prices, from, to, muted, grid) {
+    canvas.parentElement.style.minWidth=priceCanvas.parentElement.style.minWidth;
     const datasets = selected.map((ticker,index)=>({label:ticker,
-      data:forwardFill(labels,new Map(drawdown(history[ticker] || [],from,to).map(row=>[row.date,row.value]))),
+      data:forwardFill(labels,new Map(drawdown(prices[ticker] || [],from,to).map(row=>[row.date,row.value]))),
       borderColor:colors[index%colors.length],borderDash:index<colors.length?[]:[6,3+Math.floor(index/colors.length)],
       borderWidth:1.7,pointRadius:0,pointHitRadius:7,spanGaps:false}));
-    charts.push(new Chart($('chart-drawdown'),{type:'line',data:{labels,datasets},plugins:[zeroBaseline],options:{
+    return new Chart(canvas,{type:'line',data:{labels,datasets},plugins:[zeroBaseline],options:{
       responsive:true,maintainAspectRatio:false,animation:false,interaction:{mode:'index',intersect:false},
       plugins:{legend:{display:false},tooltip:{callbacks:{label:context=>context.dataset.label+': '+Number(context.parsed.y).toFixed(2)+'%'}}},
-      scales:{x:{ticks:{align:'inner',padding:0,color:muted,maxTicksLimit:7,maxRotation:0},grid:{display:false}},y:{position:'right',max:0,afterFit:axis=>{const price=Chart.getChart($('chart-price'));if(price) axis.width=Math.max(axis.width,price.width-price.chartArea.right);},title:{display:false},ticks:{color:muted,callback:value=>value+'%'},grid:{color:context=>context.tick?.value===0?'transparent':grid}}}
-    }}));
+      scales:{x:{ticks:{align:'inner',padding:0,color:muted,maxTicksLimit:7,maxRotation:0},grid:{display:false}},y:{position:'right',max:0,afterFit:axis=>{const price=Chart.getChart(priceCanvas);if(price) axis.width=Math.max(axis.width,price.width-price.chartArea.right);},title:{display:false},ticks:{color:muted,callback:value=>value+'%'},grid:{color:context=>context.tick?.value===0?'transparent':grid}}}
+    }});
+  }
+  function renderAssetChart(canvas, labels, {selected, prices, overlay, panel, window, scale, separate, mode, muted, grid, drawdownCanvas}) {
+    const plot = canvas.parentElement;
+    plot.style.minWidth = separate ? (480 + selected.reduce((sum,ticker)=>sum+axisNameWidth(ticker),0)) + 'px' : '0';
+    plot.parentElement.scrollLeft = 0;
+    const datasets = selected.map((ticker, i) => {
+      const rows = panel ? prices[ticker] : overlay.series[ticker];
+      const values = panel ? rolling(rows, window, mode) : rows.map(r => r.value);
+      const map = new Map(rows.map((r, j) => [r.date, values[j]]));
+      const raw = new Map(rows.map(r => [r.date, panel ? r.value : r.raw]));
+      return { label: ticker, yAxisID: separate && i ? 'y' + i : 'y', _raw: forwardFill(labels, raw), data: forwardFill(labels, map), borderColor: colors[i % colors.length], borderDash: i < colors.length ? [] : [6, 3 + Math.floor(i / colors.length)], borderWidth: 1.7, pointRadius: 0, pointHitRadius: 7, spanGaps: false };
+    });
+    const suffix = panel ? (mode === 'pct' ? '%' : '') : (scale === 'pct' ? '%' : scale === 'zscore' ? ' SD' : '');
+    const showZeroBaseline = suffix === '%' || suffix === ' SD';
+    const hasValues = datasets.map(dataset=>dataset.data.some(Number.isFinite));
+    const yAxes = {};
+    const axisCount = separate ? selected.length : 1;
+    for (let i = 0; i < axisCount; i++) {
+      const key = i ? 'y' + i : 'y';
+      const color = separate ? colors[i % colors.length] : muted;
+      yAxes[key] = { type: 'linear', position: 'right',
+        display: separate ? hasValues[i] : hasValues.some(Boolean),
+        title: { display: false, text: separate || selected.length===1 ? selected[i] : '' },
+        afterFit: axis=>{ if (!axis.options.display) return; axis.ctx.save(); axis.ctx.font='10px Arial'; axis.width=Math.max(axis.width,axis.ctx.measureText(axis.options.title.text).width+12); axis.ctx.restore(); },
+        ticks: { color, maxTicksLimit: 6, padding: 6, font: { size: 11 }, callback: v => Number(v).toLocaleString(undefined, { maximumFractionDigits: 2, notation: Math.abs(v) >= 10000 ? 'compact' : 'standard' }) + suffix },
+        grid: {
+          color: context => showZeroBaseline && context.tick?.value === 0 ? 'transparent' : grid,
+          lineWidth: 1,
+          drawOnChartArea: i === (separate ? hasValues.findIndex(Boolean) : 0) } };
+      if (showZeroBaseline) {
+        // Symmetric bounds put zero at the same pixel on independent scales.
+        let peak = 0;
+        for (const dataset of datasets) {
+          if (dataset.yAxisID !== key) continue;
+          for (const value of dataset.data) {
+            if (Number.isFinite(value)) peak = Math.max(peak, Math.abs(value));
+          }
+        }
+        const power = peak > 0 ? 10 ** Math.floor(Math.log10(peak)) : 1;
+        const bound = [1, 2, 5, 10].find(n => n * power >= peak) * power;
+        yAxes[key].min = -bound;
+        yAxes[key].max = bound;
+        yAxes[key].ticks.stepSize = bound / 2;
+        yAxes[key].ticks.autoSkip = false;
+      }
+    }
+
+    return new Chart(canvas, { type: 'line', data: { labels, datasets },
+      plugins: showZeroBaseline ? [horizontalAxisNames,zeroBaseline] : [horizontalAxisNames], options: {
+      responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: 'index', intersect: false },
+      plugins: { legend: { onClick: (_event, item, legend) => {
+        const chart = legend.chart;
+        const index = item.datasetIndex;
+        chart.setDatasetVisibility(index, !chart.isDatasetVisible(index));
+        const visible = chart.data.datasets.map((_, i) => i).filter(i => chart.isDatasetVisible(i) && chart.data.datasets[i].data.some(Number.isFinite));
+        if (separate) {
+          chart.data.datasets.forEach((dataset, i) => {
+            const axis = chart.options.scales[dataset.yAxisID];
+            axis.display = chart.isDatasetVisible(i) && dataset.data.some(Number.isFinite);
+            axis.grid.drawOnChartArea = i === visible[0];
+          });
+          plot.style.minWidth = (480 + visible.reduce((sum,index)=>sum+axisNameWidth(selected[index]),0)) + 'px';
+        } else { chart.options.scales.y.display = visible.some(i=>chart.data.datasets[i].data.some(Number.isFinite)); }
+        chart.resize(); chart.update('none');
+        if (drawdownCanvas) {
+          const dd=Chart.getChart(drawdownCanvas);
+          if (dd) { dd.setDatasetVisibility(index,chart.isDatasetVisible(index)); drawdownCanvas.parentElement.style.minWidth=plot.style.minWidth; dd.resize(); dd.update('none'); }
+        }
+      }, labels: { color: muted, usePointStyle: true, pointStyle: 'line', boxWidth: 22, padding: 18, font: { size: 11 } } }, tooltip: { callbacks: {
+        label: ctx => {
+          const plotted = ctx.dataset.label + ': ' + Number(ctx.parsed.y).toLocaleString(undefined, { maximumFractionDigits: 4 }) + suffix;
+          return plotted;
+        },
+        afterLabel:ctx=>panel===0 && scale==='pct' && overlay.anchorDates[ctx.dataset.label] ? 'From '+overlay.anchorDates[ctx.dataset.label] : ''
+      } } },
+      scales: { x: { ticks: { display:panel!==0,color: muted, maxTicksLimit: 7, maxRotation: 0 }, grid: { display: false } }, xNames:{axis:'x',position:'top',grid:{display:false,drawTicks:false},border:{display:false},ticks:{display:false},title:{display:true,text:' ',font:{size:10},padding:8}}, ...yAxes }
+    } });
   }
   function draw() {
     if (!validSettings(false)) return;
@@ -590,7 +664,7 @@
     const windows = [periodValue('first'), periodValue('second')];
     const scale = priceScale();
     const separate = $('axes').value === 'separate' && selected.length > 1;
-    const overlay = priceOverlay(Object.fromEntries(selected.map(t => [t, history[t] || []])), scale, scale === 'pct' ? from : '', to);
+    const overlay = priceOverlay(Object.fromEntries(selected.map(t => [t, pricesInRange(t)])), scale, from, to);
     syncChartControls();
     $('price-note').dataset.warning = overlay.warning || '';
     updateTitles();
@@ -598,113 +672,309 @@
     const muted = getComputedStyle(document.documentElement).getPropertyValue('--muted').trim();
     const grid = getComputedStyle(document.documentElement).getPropertyValue('--border').trim();
     $('axes-note').textContent = '';
+    const prices = Object.fromEntries(selected.map(t => [t, pricesInRange(t)]));
     ['price', 'first', 'second'].forEach((id, panel) => {
-      const plot = $('chart-' + id).parentElement;
-      plot.style.minWidth = separate ? (480 + selected.reduce((sum,ticker)=>sum+axisNameWidth(ticker),0)) + 'px' : '0';
-      plot.parentElement.scrollLeft = 0;
-      const datasets = selected.map((ticker, i) => {
-        const rows = panel ? (history[ticker] || []) : overlay.series[ticker];
-        const values = panel ? rolling(rows, windows[panel - 1], mode) : rows.map(r => r.value);
-        const map = new Map(rows.map((r, j) => [r.date, values[j]]));
-        const raw = new Map(rows.map(r => [r.date, panel ? r.value : r.raw]));
-        return { label: ticker, yAxisID: separate && i ? 'y' + i : 'y', _raw: forwardFill(labels, raw), data: forwardFill(labels, map), borderColor: colors[i % colors.length], borderDash: i < colors.length ? [] : [6, 3 + Math.floor(i / colors.length)], borderWidth: 1.7, pointRadius: 0, pointHitRadius: 7, spanGaps: false };
-      });
-      const suffix = panel ? (mode === 'pct' ? '%' : '') : (scale === 'pct' ? '%' : scale === 'zscore' ? ' SD' : '');
-      const showZeroBaseline = suffix === '%' || suffix === ' SD';
-      const hasValues = datasets.map(dataset=>dataset.data.some(Number.isFinite));
-      const yAxes = {};
-      const axisCount = separate ? selected.length : 1;
-      for (let i = 0; i < axisCount; i++) {
-        const key = i ? 'y' + i : 'y';
-        const color = separate ? colors[i % colors.length] : muted;
-        yAxes[key] = { type: 'linear', position: 'right',
-          display: separate ? hasValues[i] : hasValues.some(Boolean),
-          title: { display: false, text: separate || selected.length===1 ? selected[i] : '' },
-          afterFit: axis=>{ if (!axis.options.display) return; axis.ctx.save(); axis.ctx.font='10px Arial'; axis.width=Math.max(axis.width,axis.ctx.measureText(axis.options.title.text).width+12); axis.ctx.restore(); },
-          ticks: { color, maxTicksLimit: 6, padding: 6, font: { size: 11 }, callback: v => Number(v).toLocaleString(undefined, { maximumFractionDigits: 2, notation: Math.abs(v) >= 10000 ? 'compact' : 'standard' }) + suffix },
-          grid: {
-            color: context => showZeroBaseline && context.tick?.value === 0 ? 'transparent' : grid,
-            lineWidth: 1,
-            drawOnChartArea: i === (separate ? hasValues.findIndex(Boolean) : 0) } };
-        if (showZeroBaseline) {
-          // Symmetric bounds put zero at the same pixel on independent scales.
-          let peak = 0;
-          for (const dataset of datasets) {
-            if (dataset.yAxisID !== key) continue;
-            for (const value of dataset.data) {
-              if (Number.isFinite(value)) peak = Math.max(peak, Math.abs(value));
-            }
-          }
-          const power = peak > 0 ? 10 ** Math.floor(Math.log10(peak)) : 1;
-          const bound = [1, 2, 5, 10].find(n => n * power >= peak) * power;
-          yAxes[key].min = -bound;
-          yAxes[key].max = bound;
-          yAxes[key].ticks.stepSize = bound / 2;
-          yAxes[key].ticks.autoSkip = false;
-        }
-      }
-
-      charts.push(new Chart($('chart-' + id), { type: 'line', data: { labels, datasets },
-        plugins: showZeroBaseline ? [horizontalAxisNames,zeroBaseline] : [horizontalAxisNames], options: {
-        responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: 'index', intersect: false },
-        plugins: { legend: { onClick: (_event, item, legend) => {
-          const chart = legend.chart;
-          const index = item.datasetIndex;
-          chart.setDatasetVisibility(index, !chart.isDatasetVisible(index));
-          const visible = chart.data.datasets.map((_, i) => i).filter(i => chart.isDatasetVisible(i) && chart.data.datasets[i].data.some(Number.isFinite));
-          if (separate) {
-            chart.data.datasets.forEach((dataset, i) => {
-              const axis = chart.options.scales[dataset.yAxisID];
-              axis.display = chart.isDatasetVisible(i) && dataset.data.some(Number.isFinite);
-              axis.grid.drawOnChartArea = i === visible[0];
-            });
-            plot.style.minWidth = (480 + visible.reduce((sum,index)=>sum+axisNameWidth(selected[index]),0)) + 'px';
-          } else { chart.options.scales.y.display = visible.some(i=>chart.data.datasets[i].data.some(Number.isFinite)); }
-          chart.resize(); chart.update('none');
-          if (id==='price') {
-            const dd=Chart.getChart($('chart-drawdown'));
-            if (dd) { dd.setDatasetVisibility(index,chart.isDatasetVisible(index)); $('chart-drawdown').parentElement.style.minWidth=plot.style.minWidth; dd.resize(); dd.update('none'); }
-          }
-        }, labels: { color: muted, usePointStyle: true, pointStyle: 'line', boxWidth: 22, padding: 18, font: { size: 11 } } }, tooltip: { callbacks: {
-          label: ctx => {
-            const plotted = ctx.dataset.label + ': ' + Number(ctx.parsed.y).toLocaleString(undefined, { maximumFractionDigits: 4 }) + suffix;
-            return plotted;
-          },
-          afterLabel:ctx=>panel===0 && scale==='pct' && overlay.anchorDates[ctx.dataset.label] ? 'From '+overlay.anchorDates[ctx.dataset.label] : ''
-        } } },
-        scales: { x: { ticks: { display:panel!==0,color: muted, maxTicksLimit: 7, maxRotation: 0 }, grid: { display: false } }, xNames:{axis:'x',position:'top',grid:{display:false,drawTicks:false},border:{display:false},ticks:{display:false},title:{display:true,text:' ',font:{size:10},padding:8}}, ...yAxes }
-      } }));
+      charts.push(renderAssetChart($('chart-'+id), labels, {
+        selected, prices, overlay, panel, window:windows[panel-1], scale, separate, mode, muted, grid,
+        drawdownCanvas:panel===0 ? $('chart-drawdown') : null
+      }));
     });
     drawCorrelation(labels, muted, grid);
     drawSummaries();
-    drawDrawdown(labels,from,to,muted,grid);
+    charts.push(renderDrawdown($('chart-drawdown'),$('chart-price'),labels,selected,prices,from,to,muted,grid));
+    updateSaveButtons();
     updatePriceNote();
   }
-  function drawCorrelation(labels, muted, grid) {
-    const period = correlationPeriod(), datasets = [];
-    let hasValues = false;
-    for (const {left,right} of correlationPairs(selected,mainCorrelationAsset())) {
+  function renderCorrelation(canvas, labels, {selected, prices, mainAsset, period, hiddenPairs, muted, grid, onVisibilityChange}) {
+    const datasets = [];
+    for (const {left,right} of correlationPairs(selected,mainAsset)) {
       const key=JSON.stringify([left,right].sort());
-      const values=new Map(rollingCorrelation(history[left] || [],history[right] || [],period).map(row=>[row.date,row.value]));
+      const values=new Map(rollingCorrelation(prices[left],prices[right],period).map(row=>[row.date,row.value]));
       const data=forwardFill(labels,values), index=datasets.length;
-      if(data.some(value=>value!==null)) hasValues=true;
       datasets.push({label:left+' / '+right,_pairKey:key,data,hidden:hiddenPairs.has(key),borderColor:colors[index%colors.length],borderDash:index<colors.length?[]:[6,3+Math.floor(index/colors.length)],borderWidth:1.7,pointRadius:0,pointHitRadius:7,spanGaps:false});
     }
-    $('correlation-note').textContent = selected.length >= 2 && !hasValues ? 'No correlation available. Select Analyze to load more history.' : '';
-    charts.push(new Chart($('chart-correlation'), {type:'line', data:{labels,datasets}, plugins:[zeroBaseline], options:{
+    return new Chart(canvas, {type:'line', data:{labels,datasets}, plugins:[zeroBaseline], options:{
       responsive:true, maintainAspectRatio:false, animation:false, interaction:{mode:'index',intersect:false},
       plugins:{legend:{onClick:(_event,item,legend)=>{
         const chart=legend.chart, index=item.datasetIndex, key=chart.data.datasets[index]._pairKey;
         chart.setDatasetVisibility(index,!chart.isDatasetVisible(index));
         if (chart.isDatasetVisible(index)) hiddenPairs.delete(key); else hiddenPairs.add(key);
-        save(); chart.update('none');
+        onVisibilityChange(); chart.update('none');
       }, labels:{color:muted,usePointStyle:true,pointStyle:'line',boxWidth:22,padding:18,font:{size:11}}},
       tooltip:{callbacks:{label:context=>context.dataset.label+': '+Number(context.parsed.y).toFixed(3)}}},
       scales:{x:{ticks:{color:muted,maxTicksLimit:7,maxRotation:0},grid:{display:false}},y:{position:'right',min:-1,max:1,title:{display:true,text:'Correlation',color:muted},ticks:{color:muted,stepSize:.5},grid:{color:context=>context.tick?.value===0?'transparent':grid}}}
-    }}));
+    }});
+  }
+  function drawCorrelation(labels, muted, grid) {
+    const prices = Object.fromEntries(selected.map(t => [t, pricesInRange(t)]));
+    const chart = renderCorrelation($('chart-correlation'), labels, {
+      selected, prices, mainAsset:mainCorrelationAsset(), period:correlationPeriod(), hiddenPairs,
+      muted, grid, onVisibilityChange:save
+    });
+    const hasValues = chart.data.datasets.some(dataset=>dataset.data.some(Number.isFinite));
+    $('correlation-note').textContent = selected.length >= 2 && !hasValues ? 'Not enough shared prices for correlation in this date range.' : '';
+    charts.push(chart);
+  }
+  const SAVED_CHARTS_KEY = 'jcap.rolling.savedCharts.v1';
+  const chartNames = {
+    price:'Price chart', first:'first rolling change chart',
+    second:'second rolling change chart', correlation:'rolling correlation chart'
+  };
+  const savedCharts = new Map();
+  let restoringSavedCharts, refreshingSavedCharts = false;
+
+  function persistSavedCharts() {
+    localStorage.setItem(SAVED_CHARTS_KEY, JSON.stringify([...savedCharts.values()].map(card=>card.settings)));
+  }
+  function savedStatus(message) {
+    const status = $('saved-status');
+    status.textContent = message;
+    status.hidden = !message;
+  }
+  function updateSaveButtons() {
+    for (const id of Object.keys(chartNames)) {
+      const chart = Chart.getChart($('chart-'+id));
+      $('save-'+id).hidden = !chart?.data.datasets.some(dataset=>dataset.data.some(Number.isFinite));
+    }
+  }
+  function mountSavedChart(settings) {
+    const card = text('article','','rc-chart-card rc-saved-chart');
+    const header = text('div','','rc-price-header');
+    const title = text('h3',settings.title);
+    const remove = text('button','Remove','rc-button');
+    remove.type = 'button';
+    remove.onclick = () => {
+      savedCharts.delete(settings.id);
+      try { persistSavedCharts(); }
+      catch (_) {
+        savedCharts.set(settings.id, entry);
+        entry.note.textContent = 'Could not remove this saved chart.';
+        return;
+      }
+      entry.plots.forEach(plot=>plot.destroy());
+      card.remove();
+      $('saved').hidden = !savedCharts.size;
+      if (!savedCharts.size) document.querySelector('#rc-results button:not([hidden])')?.focus();
+    };
+    header.append(title,remove);
+    const details = text('p','','rc-saved-details');
+    const note = text('p','','rc-hint');
+    card.append(header,details,note);
+    const canvas = appendSavedCanvas(card,settings.title);
+    let drawdownCanvas;
+    if (settings.kind === 'price') {
+      const subchart = text('section','','rc-price-drawdown');
+      subchart.append(text('h4','Drawdown'));
+      drawdownCanvas = appendSavedCanvas(subchart,'Drawdown',' rc-drawdown-body');
+      card.append(subchart);
+      linkPlotScroll(canvas, drawdownCanvas);
+    }
+    const entry = {settings,card,details,note,canvas,drawdownCanvas,plots:[],prices:{}};
+    savedCharts.set(settings.id,entry);
+    $('saved-list').append(card);
+    $('saved').hidden = false;
+    describeSavedChart(entry);
+    return entry;
+  }
+  function appendSavedCanvas(parent, label, extra = '') {
+    const body = text('div','','rc-chart-body'+extra);
+    const plot = text('div','','rc-chart-plot');
+    const canvas = document.createElement('canvas');
+    canvas.setAttribute('role','img');
+    canvas.setAttribute('aria-label',label);
+    plot.append(canvas); body.append(plot); parent.append(body);
+    return canvas;
+  }
+  function describeSavedChart({settings,details}) {
+    const {kind,scale,mode,selected,from,to} = settings;
+    const scaleLabel = kind === 'price' ? {pct:'% Change',zscore:'Z-score'}[scale]
+      : ['first','second'].includes(kind) ? (mode === 'abs' ? 'Absolute Change' : '% Change') : '';
+    details.textContent = [selected.join(', '), scaleLabel, from+' to '+to].filter(Boolean).join(' · ');
+  }
+  function renderSavedChart(entry) {
+    const {settings,canvas,drawdownCanvas,note} = entry;
+    const {kind,selected,from,to,scale,mode,separate,window} = settings;
+    const style = getComputedStyle(document.documentElement);
+    const muted = style.getPropertyValue('--muted').trim(), grid = style.getPropertyValue('--border').trim();
+    const prices = Object.fromEntries(selected.map(ticker=>[ticker,(entry.prices[ticker] || []).filter(row=>row.date>=from && row.date<=to)]));
+    const labels = [...new Set(Object.values(prices).flatMap(rows=>rows.map(row=>row.date)))].sort();
+    entry.plots.forEach(plot=>plot.destroy());
+    if (kind === 'correlation') {
+      const hiddenPairs = new Set(settings.hiddenPairs);
+      entry.plots = [renderCorrelation(canvas,labels,{
+        selected,prices,mainAsset:settings.mainAsset,period:settings.period,hiddenPairs,muted,grid,
+        onVisibilityChange:()=>{
+          settings.hiddenPairs = [...hiddenPairs];
+          try { persistSavedCharts(); }
+          catch (_) { savedStatus('Could not save chart settings in this browser.'); }
+        }
+      })];
+    } else {
+      const panel = kind === 'price' ? 0 : 1;
+      const overlay = panel ? null : priceOverlay(prices,scale,from,to);
+      entry.plots = [renderAssetChart(canvas,labels,{selected,prices,overlay,panel,window,scale,separate,mode,muted,grid,drawdownCanvas})];
+      if (drawdownCanvas) entry.plots.push(renderDrawdown(drawdownCanvas,canvas,labels,selected,prices,from,to,muted,grid));
+    }
+    note.textContent = entry.plots[0].data.datasets.some(dataset=>dataset.data.some(Number.isFinite))
+      ? '' : 'No chart values for this date range.';
+    describeSavedChart(entry);
+  }
+  function saveChart(kind) {
+    const title = kind === 'price' ? 'Price' : $('title-'+kind).textContent;
+    const settings = {
+      id:crypto.randomUUID(), kind, title, selected:selected.slice(), preset:range,
+      from:$('from').value, to:$('to').value,
+      ...(kind === 'correlation' ? {
+        mainAsset:mainCorrelationAsset(), period:correlationPeriod(), hiddenPairs:[...hiddenPairs]
+      } : {
+        separate:$('axes').value==='separate' && selected.length>1,
+        ...(kind==='price' ? {scale:priceScale()} : {window:periodValue(kind),mode:changeMode})
+      })
+    };
+    const entry = mountSavedChart(settings);
+    try { persistSavedCharts(); }
+    catch (_) {
+      savedCharts.delete(settings.id);
+      entry.card.remove();
+      $('saved').hidden = !savedCharts.size;
+      $('status').textContent = 'Could not save this chart in the browser.';
+      return;
+    }
+    entry.prices = Object.fromEntries(selected.map(ticker=>[ticker,pricesInRange(ticker)]));
+    renderSavedChart(entry);
+    savedStatus('Chart saved.');
+  }
+  async function updateSavedCharts(cacheOnly) {
+    const groups = new Map();
+    for (const entry of savedCharts.values()) {
+      const {settings} = entry;
+      const bounds = cacheOnly || settings.preset === 'custom' ? settings : resolveRange(settings.preset);
+      const key = bounds.from+'|'+bounds.to;
+      if (!groups.has(key)) groups.set(key,{from:bounds.from,to:bounds.to,entries:[]});
+      groups.get(key).entries.push(entry);
+    }
+    let hadError = false;
+    for (const group of groups.values()) {
+      const entries = group.entries.filter(({settings})=>savedCharts.has(settings.id));
+      const tickers = [...new Set(entries.flatMap(({settings})=>settings.selected))];
+      for (let offset=0; offset<tickers.length; offset+=100) {
+        const batch = tickers.slice(offset,offset+100);
+        try {
+          for await (const result of priceUpdates(batch,group,{cacheOnly})) {
+            const incoming = Object.fromEntries(batch.map(ticker=>[ticker,normalize(result.data[ticker] || {})]));
+            for (const entry of entries) {
+              const {settings} = entry;
+              if (!savedCharts.has(settings.id) || !settings.selected.some(ticker=>Object.hasOwn(incoming,ticker))) continue;
+              const moved = settings.from!==group.from || settings.to!==group.to;
+              let changed = moved || !entry.plots.length;
+              for (const ticker of settings.selected) {
+                if (!Object.hasOwn(incoming,ticker)) continue;
+                const rows = mergePrices(entry.prices[ticker],incoming[ticker]).filter(row=>row.date>=group.from && row.date<=group.to);
+                if (JSON.stringify(entry.prices[ticker])!==JSON.stringify(rows)) {
+                  entry.prices[ticker] = rows;
+                  changed = true;
+                }
+              }
+              if (changed) {
+                settings.from = group.from;
+                settings.to = group.to;
+                renderSavedChart(entry);
+              }
+            }
+            hadError ||= (result.errors || []).some(message=>!/^Price gaps remain for |^Some dates have no returned prices for /.test(message));
+          }
+        } catch (_) { hadError = true; }
+      }
+    }
+    if (!cacheOnly && savedCharts.size) {
+      try { persistSavedCharts(); }
+      catch (_) { hadError = true; }
+    }
+    return hadError;
+  }
+  async function refreshSavedCharts() {
+    if (!savedCharts.size || refreshingSavedCharts) return;
+    refreshingSavedCharts = true;
+    $('saved-refresh').disabled = true;
+    savedStatus('Refreshing saved charts…');
+    try {
+      await restoringSavedCharts;
+      const hadError = await updateSavedCharts(false);
+      savedStatus(hadError ? 'Some saved charts could not refresh. Available prices are still shown.' : '');
+    } finally {
+      refreshingSavedCharts = false;
+      $('saved-refresh').disabled = false;
+    }
+  }
+  function initSavedCharts() {
+    const buttons = {
+      price:$('chart-price').closest('.rc-chart-card').querySelector('.rc-chart-controls'),
+      first:$('chart-first').closest('.rc-chart-card').querySelector('.rc-chart-controls'),
+      second:$('chart-second').closest('.rc-chart-card').querySelector('.rc-price-header'),
+      correlation:$('chart-correlation').closest('.rc-chart-card').querySelector('.rc-correlation-controls')
+    };
+    for (const [kind,container] of Object.entries(buttons)) {
+      const button = text('button','Save','rc-button');
+      button.type = 'button'; button.id = 'rc-save-'+kind; button.hidden = true;
+      button.setAttribute('aria-label','Save '+chartNames[kind]);
+      button.onclick = ()=>saveChart(kind);
+      container.append(button);
+    }
+    $('saved-refresh').onclick = refreshSavedCharts;
+    try {
+      const stored = JSON.parse(localStorage.getItem(SAVED_CHARTS_KEY) || '[]');
+      for (const settings of stored) {
+        if (Object.hasOwn(chartNames,settings.kind) && Array.isArray(settings.selected)
+            && isoDate(settings.from) && isoDate(settings.to)) mountSavedChart(settings);
+      }
+    } catch (_) {}
+    restoringSavedCharts = updateSavedCharts(true).then(hadError=>{
+      if (hadError && !refreshingSavedCharts) savedStatus('Could not load saved prices. Select Refresh to try again.');
+    });
+  }
+  function linkPlotScroll(first, second) {
+    const left = first.parentElement.parentElement, right = second.parentElement.parentElement;
+    left.onscroll = ()=>{ if (left.scrollLeft!==right.scrollLeft) right.scrollLeft=left.scrollLeft; };
+    right.onscroll = ()=>{ if (right.scrollLeft!==left.scrollLeft) left.scrollLeft=right.scrollLeft; };
   }
   function coversChartRange(bounds, from, to) {
     return bounds && bounds.from <= from && to <= bounds.to;
+  }
+  function resolveRange(preset) {
+    const to = new Date().toISOString().slice(0,10);
+    if (preset==='ytd') return {from:to.slice(0,4)+'-01-01',to};
+    if (preset==='10y') return {from:shifted(shifted(to,'5y'),'5y'),to};
+    return {from:shifted(to,preset),to};
+  }
+  function mergePrices(cached, incoming) {
+    const combined = new Map((cached || []).map(row=>[row.date,row]));
+    for (const row of incoming) combined.set(row.date,row);
+    return [...combined.values()].sort((a,b)=>a.date.localeCompare(b.date));
+  }
+  async function* priceUpdates(tickers, {from, to}, {signal, cacheOnly = false} = {}) {
+    const params = new URLSearchParams({tickers:tickers.join(','), from, to, range:'1'});
+    if (cacheOnly) params.set('cache_only', '1');
+    const started = Date.now();
+    while (true) {
+      signal?.throwIfAborted();
+      const timeout = AbortSignal.timeout(60000);
+      const response = await fetch('/api/history?' + params, {
+        credentials:'same-origin', signal:signal ? AbortSignal.any([signal,timeout]) : timeout
+      });
+      if (!response.ok) throw new Error('History request failed (' + response.status + ')');
+      const body = await response.json();
+      if (!body.ok || !body.data) throw new Error(body.error || 'Saved prices unavailable');
+      yield body;
+      if (cacheOnly || body.status !== 'refreshing') return;
+      if (!body.job || Date.now() - started > 600000) throw new Error('Price update is still running; please try again shortly.');
+      params.set('job', body.job);
+      await new Promise((resolve, reject) => {
+        const abort = () => { clearTimeout(timer); reject(signal.reason); };
+        const timer = setTimeout(() => { signal?.removeEventListener('abort', abort); resolve(); }, 1500);
+        signal?.addEventListener('abort', abort, {once:true});
+        if (signal?.aborted) abort();
+      });
+    }
   }
   async function analyze() {
     if (!validSettings()) return;
@@ -714,23 +984,15 @@
     const to = emptyDates ? today : $('to').value;
     if (!selected.length) { $('status').textContent = 'Add at least one ticker.'; return; }
     if (!isoDate(from) || !isoDate(to) || from > to || to > today) { $('status').textContent = 'Choose a valid date range ending today or earlier.'; return; }
-    const requestedRange = dataRangeFor(range,from,to,today);
-    const dataFrom = requestedRange.from;
-    const correlationDays=Math.max(correlationPeriod(),...correlationWindowSpecs(corrSummaryUnit,corrSummaryCounts[corrSummaryUnit]).map(window=>window.days));
-    const earliestAllowed = +isoDate(requestedRange.to)-4000*86400000;
-    if (+isoDate(dataFrom)<earliestAllowed) {
+    const requestedRange = {from,to};
+    if (+isoDate(to)-+isoDate(from)>4000*86400000) {
       $('status').textContent = 'Choose a range of 4,000 calendar days or less.';
       return;
     }
-    const correlationLookback = new Date(+isoDate(dataFrom)-(correlationDays+1)*3*86400000).toISOString().slice(0,10);
-    const lookbacks = [shifted(dataFrom,periodValue('first')),shifted(dataFrom,periodValue('second')),shifted(dataFrom,'1y')];
-    if (selected.length>1) lookbacks.push(correlationLookback);
-    // Keep the full chart range and use the remaining request capacity for warm-up.
-    const earliest = new Date(Math.max(+isoDate(lookbacks.sort()[0]),earliestAllowed)).toISOString().slice(0,10);
     // Keep the displayed cached charts while the server fills gaps.
     generation++; if (controller) controller.abort();
     const mine = generation; controller = new AbortController(); const signal = controller.signal;
-    loadedRange = requestedRange; activeHistoryRange = requestedRange; requestedCorrelationDays=correlationDays;
+    loadedRange = requestedRange; activeHistoryRange = requestedRange;
     let answeredBatches = 0;
     const wanted = selected.slice(), failures = [];
     setPriceLoading(true);
@@ -743,22 +1005,11 @@
       for (let i = 0; i < wanted.length; i += 100) {
         const batch = wanted.slice(i, i + 100);
         try {
-          const params = new URLSearchParams({ tickers: batch.join(','), from: earliest, to, range: '1', predecessor: '1' });
-          const started = Date.now();
-          while (true) {
-            const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(60000)]);
-            const response = await fetch('/api/history?' + params, { credentials: 'same-origin', signal:requestSignal });
-            if (!response.ok) throw new Error('History request failed (' + response.status + ')');
-            const body = await response.json();
-            if (!body.ok || !body.data) throw new Error(body.error || 'Saved prices unavailable');
+          for await (const body of priceUpdates(batch, requestedRange, {signal})) {
             if (mine !== generation) return;
             let changed = false;
             batch.forEach(ticker => {
-              const cached = history[ticker] || [];
-              const incoming = normalize(body.data[ticker] || {});
-              const combined = new Map(cached.map(row => [row.date, row]));
-              for (const row of incoming) combined.set(row.date, row);
-              const rows = [...combined.values()].sort((a,b) => a.date.localeCompare(b.date));
+              const rows = mergePrices(history[ticker],normalize(body.data[ticker] || {}));
               if (JSON.stringify(rows) !== JSON.stringify(history[ticker])) { history[ticker] = rows; changed = true; }
             });
             if (changed || !charts.length) draw();
@@ -767,14 +1018,6 @@
             if (!refreshing) {
               answeredBatches++; failures.push(...(body.errors || [])); break;
             }
-            if (!body.job || Date.now() - started > 600000) throw new Error('Price update is still running; saved prices remain visible. Select Analyze again shortly.');
-            params.set('job', body.job);
-            await new Promise((resolve, reject) => {
-              const abort = () => { clearTimeout(timer); reject(new DOMException('Cancelled', 'AbortError')); };
-              const timer = setTimeout(() => { signal.removeEventListener('abort', abort); resolve(); }, 1500);
-              signal.addEventListener('abort', abort, { once: true });
-              if (signal.aborted) abort();
-            });
           }
         } catch (e) {
           if (mine !== generation || e.name === 'AbortError') return;
@@ -788,7 +1031,7 @@
       const viewFrom = $('from').value, viewTo = $('to').value;
       const missing = wanted.filter(t => !(history[t] || []).some(r => r.date >= viewFrom && r.date <= viewTo));
       const short = wanted.filter(t => {
-        const rows = history[t] || [];
+        const rows = pricesInRange(t);
         return rows.some(r => r.date >= viewFrom && r.date <= viewTo) && [periodValue('first'), periodValue('second')].some(w => {
           const values = rolling(rows, w, changeMode);
           return !rows.some((r, i) => r.date >= viewFrom && r.date <= viewTo && values[i] !== null);
@@ -813,7 +1056,7 @@
         short.length ? 'Insufficient rolling history: '+short.join(', ')+'.' : '',
         ...errors
       ].filter(Boolean).join(' ');
-    } finally { if (mine === generation) { activeHistoryRange = null; setPriceLoading(false); updatePriceNote(); if(pendingSummaryHistory && !corrSummaryInvalid){pendingSummaryHistory=false; updateSummaryWindows();} } }
+    } finally { if (mine === generation) { activeHistoryRange = null; setPriceLoading(false); updatePriceNote(); } }
   }
   root.rcInit = function () {
     if (initialized) { charts.forEach(c => c.resize()); return; } initialized = true;
@@ -856,12 +1099,6 @@
         else if (saved.priceScale === 'rebase') priceScaleChoice = 'pct';
       }
     } catch (_) {}
-    const resolveRange = preset => {
-      const to = new Date().toISOString().slice(0,10);
-      if (preset==='ytd') return {from:to.slice(0,4)+'-01-01',to};
-      if (preset==='10y') return {from:shifted(shifted(to,'5y'),'5y'),to};
-      return {from:shifted(to,preset),to};
-    };
     new root.JcapDateRangePicker($('date-picker'), {prefix:'rc',maxDate:new Date().toISOString().slice(0,10),minDate:resolveRange('10y').from,resolveRange,
       initial:{preset:range,...(restoredDates || resolveRange(range))},
       onChange:value=>{
@@ -872,6 +1109,7 @@
         if (!loadedRange) return;
         if (coversChartRange(reusableRange,value.from,value.to) ||
             coversChartRange(activeHistoryRange,value.from,value.to)) {
+          loadedRange = {from:value.from,to:value.to};
           draw();
         } else {
           analyze();
@@ -929,7 +1167,11 @@
       if (Object.keys(history).length) draw();
     }; });
     $('axes').onchange = () => { save(); if (Object.keys(history).length) draw(); };
-    $('run').onclick = analyze;
+    $('run').onclick = () => {
+      const analysis = analyze();
+      if ($('run').disabled) void refreshSavedCharts();
+      return analysis;
+    };
     ['first', 'second'].forEach(id => { $(id).onchange = () => {
       syncCustomControls();
       // A changed horizon can require older prices: reload before showing results.
@@ -942,16 +1184,14 @@
       syncCustomControls(); save(); redrawCorrelation();
     }; });
     $('cancel').onclick = () => {
-      generation++; pendingSummaryHistory=false; activeHistoryRange=null; if (controller) controller.abort();
+      generation++; activeHistoryRange=null; if (controller) controller.abort();
       setPriceLoading(false);
       $('status').textContent = 'Update cancelled. Saved prices remain visible.';
       updatePriceNote();
     };
     $('clear').onclick = () => { selected = []; invalidate(); save(); paintChips(); };
-    for (const id of ['price','drawdown']) {
-      const body=$('chart-'+id).parentElement.parentElement;
-      body.onscroll=()=>{const peer=$('chart-'+(id==='price'?'drawdown':'price')).parentElement.parentElement;if(peer.scrollLeft!==body.scrollLeft) peer.scrollLeft=body.scrollLeft;};
-    }
+    linkPlotScroll($('chart-price'),$('chart-drawdown'));
+    initSavedCharts();
     $('status').textContent = selected.length ? 'Saved tickers restored. Select Analyze to load prices.' : 'Select tickers to view rolling change analysis';
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', root.rcInit, { once: true });

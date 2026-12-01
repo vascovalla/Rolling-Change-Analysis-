@@ -149,46 +149,6 @@ class PriceHistory:
                 out[ticker] = {'dates': [r[0] for r in rows], 'values': [r[1] for r in rows]}
         return out
 
-    def predecessor_start(self, ticker, start):
-        """Search through the boundary, not just a hardcoded weekend buffer."""
-        entry = self.read([ticker], start, start, predecessor=True)[ticker]
-        floor = max(dt.date.min, date(start) - dt.timedelta(days=min(4000, date(start).toordinal() - 1)))
-        if entry['dates']:
-            prior = entry['dates'][-1]
-            if prior == start:
-                return start
-            return max(floor, date(prior)).isoformat()
-        return floor.isoformat()
-
-    def needs_predecessor(self, tickers, start):
-        return any(self.gaps([t], self.predecessor_start(t, start), start) for t in tickers)
-
-    def fill_predecessors(self, tickers, start):
-        errors = []
-        # Expanding windows handle holidays and long suspensions without fetching
-        # years of data for the normal Friday-before-Sunday case. All passes use
-        # the same gap planner, batch limit and persistent coverage as ordinary history.
-        pending = list(tickers)
-        failed = set()
-        for width in (7, 30, 90, 365, 1460, 4000):
-            groups = defaultdict(list)
-            for ticker in pending:
-                lower = self.predecessor_start(ticker, start)
-                bound = date(start) - dt.timedelta(days=min(width, date(start).toordinal() - 1))
-                groups[max(lower, bound.isoformat())].append(ticker)
-            for lower, names in groups.items():
-                result = self.fill(names, lower, start)
-                errors.extend(result)
-                if any('Price provider unavailable' in e for e in result):
-                    failed.update(names)
-                failed.update(t for t in names if 'No valid provider response for ' + t in result)
-            pending = [t for t in pending if t not in failed and (self.needs_predecessor([t], start) or not self.read([t], start, start, predecessor=True)[t]['dates'])]
-            if not pending:
-                break
-        if pending:
-            errors.append('No previous close found within 4,000 days for ' + ', '.join(pending) + '; affected rolling values remain unavailable.')
-        return list(dict.fromkeys(errors))
-
     def gaps(self, tickers, start, end):
         """Weekday holes plus expired current-day coverage; weekends need no BDH."""
         result = defaultdict(list)
@@ -278,13 +238,15 @@ class PriceHistory:
                             errors.append('Prices saved in database; shared cache mirror could not be updated.')
         return list(dict.fromkeys(errors))
 
-    def request(self, tickers, start, end, job=None, predecessor=False):
+    def request(self, tickers, start, end, job=None, predecessor=False, cache_only=False):
         tickers = list(dict.fromkeys(tickers))
         today = dt.datetime.fromtimestamp(self.clock(), dt.timezone.utc).date()
         if not tickers or len(tickers) > 100 or any(not isinstance(t, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9 ./&-]{0,70}', t) for t in tickers):
             raise ValueError('Request between 1 and 100 Bloomberg tickers per batch')
         if date(start) > date(end) or date(end) > today or (date(end) - date(start)).days > 4000:
             raise ValueError('Invalid history range (maximum 4000 calendar days)')
+        if cache_only:
+            return {'ok': True, 'status': 'cached', 'data': self.read(tickers, start, end, predecessor=predecessor), 'errors': []}
         key = hashlib.sha256(json.dumps([sorted(tickers), start, end] + ([True] if predecessor else [])).encode()).hexdigest()[:24]
         if job and job != key:
             raise ValueError('History job does not match requested range')
@@ -296,7 +258,7 @@ class PriceHistory:
             self.jobs = {k: v for k, v in self.jobs.items() if v['status'] == 'refreshing' or self.clock() - v['created'] < 3600}
             state = self.jobs.get(key)
             if not job and (not state or state['status'] != 'refreshing'):
-                if not self.gaps(tickers, start, end) and not (predecessor and self.needs_predecessor(tickers, start)):
+                if not self.gaps(tickers, start, end):
                     with closing(self.connect()) as c:
                         partial = [t for t in tickers if c.execute(
                             'SELECT 1 FROM daily_price_coverage WHERE ticker=%s AND field=%s AND start<=%s AND "end">=%s AND expires>%s AND partial=1 LIMIT 1',
@@ -310,8 +272,6 @@ class PriceHistory:
                 def work():
                     try:
                         errors = self.fill(tickers, start, end)
-                        if predecessor:
-                            errors.extend(self.fill_predecessors(tickers, start))
                     except Exception:
                         errors = ['Price update failed; saved prices retained.']
                     with self.lock:
