@@ -73,6 +73,7 @@ async function ui() {
   let fail = false, refreshing = false, hold = false, catalogFail = false, stale = false, boundary = false, gaps = false, nvdaCold = false, lateListing = false;
   let heldHistory = [], heldCatalog = [];
   let holdSaved = false, savedPriceBump = 0;
+  const savedTickers = ['AAPL US Equity','NVDA US Equity','700 HK Equity','JD US Equity'];
   const fixture = { dates: [], last: [] };
   for (let d = new Date('2024-12-30T00:00:00Z'), i = 0; d <= new Date('2026-10-26T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 1), i++) {
     if (![0, 6].includes(d.getUTCDay())) { fixture.dates.push(d.toISOString().slice(0, 10)); fixture.last.push(100 + i / 10); }
@@ -108,7 +109,7 @@ async function ui() {
       if (url.pathname !== '/api/history') { unexpected.push(url.pathname); await route.abort(); return; }
       calls.push(url);
       const snapshot = { fail, refreshing, boundary, nvdaCold, lateListing };
-      if (hold || (holdSaved && url.searchParams.get('from')==='2026-01-01')) {
+      if (hold || (holdSaved && url.searchParams.get('tickers')===savedTickers.join(','))) {
         await new Promise(resolve => heldHistory.push(resolve));
       }
       if (snapshot.fail) { await reply(route,{error:'Provider offline'},503).catch(() => {}); return; }
@@ -704,19 +705,117 @@ async function ui() {
     assert.equal(await page.inputValue('#rc-corr-summary-count-0'),'2','custom correlation windows survive reload');
     assert.equal(await page.getAttribute('[data-corr-summary-unit="m"]','aria-pressed'),'true');
     await page.fill('#rc-from','2026-01-01'); await page.fill('#rc-to','2026-10-26');
+    await paste(savedTickers.slice(1).join(','));
+    await page.selectOption('#rc-axes','separate');
     await analyze();
     await page.getByRole('button',{name:'Save Price chart',exact:true}).click({timeout:3000});
     await page.getByRole('button',{name:'Save first rolling change chart',exact:true}).click();
+    await page.getByRole('button',{name:'Save second rolling change chart',exact:true}).click();
     const savedSection = page.getByRole('region',{name:'Saved Charts'});
     const savedCards = savedSection.locator('.rc-saved-chart');
-    assert.equal(await savedCards.count(),2);
+    assert.equal(await savedCards.count(),3);
     assert.equal(await savedCards.first().locator('canvas').count(),2,'saved Price includes Drawdown');
+    const savedRows = () => savedCards.evaluateAll(cards=>new Set(cards.map(card=>card.getBoundingClientRect().top)).size);
+    assert.equal(await savedRows(),2,'desktop wraps the third chart onto the next row');
+    const savedPlotLayout = () => savedSection.evaluate(section=>({
+      scrollbars:[...section.querySelectorAll('.rc-chart-body')].some(body=>body.scrollWidth>body.clientWidth),
+      separateAxes:[...section.querySelectorAll('.rc-saved-chart')].map(card=>{
+        const chart = Chart.getChart(card.querySelector('canvas'));
+        return Object.values(chart.scales).filter(axis=>axis.axis==='y' && axis.options.display && axis.width>0 && axis.right<=chart.canvas.closest('.rc-chart-body').clientWidth).length;
+      })
+    }));
+    assert.deepEqual(await savedPlotLayout(),{scrollbars:false,separateAxes:[4,4,4]},'all four axes fit without horizontal scrollbars');
+    const savedDateLabels = canvas => canvas.evaluate(node=>Chart.getChart(node).scales.x.ticks.map(tick=>tick.label));
+    const wideRangeLabels = await savedDateLabels(savedCards.nth(1).locator('canvas'));
+    assert.ok(wideRangeLabels.length<=5 && wideRangeLabels.every(label=>/^[A-Z][a-z]{2} [0-9]{2}$/.test(label)),'saved charts use spaced month-year ticks for long date ranges');
+    await page.setViewportSize({width:1000,height:1100});
+    assert.equal(await savedRows(),2,'medium screens fit two saved charts per row');
+    await page.setViewportSize({width:850,height:1100});
+    assert.equal(await savedRows(),3,'small screens stack saved charts');
+    await page.setViewportSize({width:1440,height:1100});
+    const sameHeights = await savedSection.evaluate(section=>{
+      const savedPlots = [...section.querySelectorAll('.rc-chart-body')];
+      const mainPlots = ['price','drawdown','first','second'].map(id=>document.querySelector('#rc-chart-'+id).closest('.rc-chart-body'));
+      return savedPlots.every((plot,i)=>plot.clientHeight===mainPlots[i].clientHeight);
+    });
+    assert.equal(sameHeights,true,'saved charts keep their original plot heights');
     assert.equal(await savedSection.getByRole('button',{name:'Refresh',exact:true}).count(),1);
+    const getZoomRange = async canvas => canvas.evaluate(element=>{
+      const chart = Chart.getChart(element);
+      return [chart.scales.x.min,chart.scales.x.max];
+    });
+    const mainPrice = page.locator('#rc-chart-price');
+    const mainDrawdown = page.locator('#rc-chart-drawdown');
+    const plotPoint = (canvas,ratio=.5) => canvas.evaluate((element,fraction)=>{
+      const {chartArea} = Chart.getChart(element);
+      const bounds = element.getBoundingClientRect();
+      return {x:bounds.left+chartArea.left+chartArea.width*fraction,y:bounds.top+chartArea.top+chartArea.height/2,width:chartArea.width};
+    },ratio);
+    const wheelZoom = async (canvas,deltaY,ctrlKey=true) => {
+      await canvas.scrollIntoViewIfNeeded();
+      const {x,y} = await plotPoint(canvas);
+      return canvas.evaluate((element,{x,y,deltaY,ctrlKey})=>element.dispatchEvent(new WheelEvent('wheel',{
+        clientX:x,clientY:y,deltaY,ctrlKey,bubbles:true,cancelable:true
+      })),{x,y,deltaY,ctrlKey});
+    };
+    const fullRange = await getZoomRange(mainPrice);
+    const beforeZoom = calls.length;
+    assert.equal(await wheelZoom(mainPrice,-300,false),true,'plain scrolling is left to the page');
+    assert.deepEqual(await getZoomRange(mainPrice),fullRange);
+    assert.equal(await wheelZoom(mainPrice,-300),false,'Ctrl-scroll over the plot prevents page zoom');
+    const zoomedRange = await getZoomRange(mainPrice);
+    assert.ok(zoomedRange[1]-zoomedRange[0]<fullRange[1]-fullRange[0]);
+    assert.deepEqual(await getZoomRange(mainDrawdown),zoomedRange,'Price and Drawdown share the zoom range');
+    await mainPrice.evaluate(element=>element.scrollIntoView({block:'center'}));
+    const pointer = await plotPoint(mainPrice);
+    assert.equal(await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.id,pointer),'rc-chart-price','the drag starts on the visible plot');
+    await page.mouse.move(pointer.x,pointer.y);
+    await page.mouse.down({button:'left'});
+    await page.mouse.move(pointer.x-pointer.width/4,pointer.y,{steps:5});
+    await page.mouse.up({button:'left'});
+    const pannedRange = await getZoomRange(mainPrice);
+    assert.ok(pannedRange[0]>zoomedRange[0],'dragging left moves to later dates');
+    assert.equal(pannedRange[1]-pannedRange[0],zoomedRange[1]-zoomedRange[0]);
+    assert.deepEqual(await getZoomRange(mainDrawdown),pannedRange);
+    await wheelZoom(mainPrice,600);
+    assert.deepEqual(await getZoomRange(mainPrice),fullRange);
+    const savedPrice = savedCards.first().locator('canvas').first();
+    await wheelZoom(savedPrice,-300);
+    assert.deepEqual(await getZoomRange(savedPrice),zoomedRange);
+    assert.deepEqual(await getZoomRange(mainPrice),fullRange,'saved zoom leaves the generated chart in place');
+    await wheelZoom(savedPrice,600);
+    assert.deepEqual(await getZoomRange(savedPrice),fullRange);
+    assert.equal(await page.getByRole('group',{name:'Chart zoom'}).count(),0,'zoom has no buttons');
+    assert.equal(calls.length,beforeZoom,'zoom and pan only use plotted prices');
+    const savedPriceScale = savedCards.first().getByRole('group',{name:'Price scale'});
+    const savedRaw = savedPriceScale.getByRole('button',{name:'Price',exact:true});
+    const savedZscore = savedPriceScale.getByRole('button',{name:'Z-score',exact:true});
+    const activeMainScale = await page.locator('#rc-results [data-rc-price-scale][aria-pressed=true]').textContent();
+    await savedZscore.click({timeout:3000});
+    assert.equal(await savedZscore.getAttribute('aria-pressed'),'true');
+    await savedRaw.click();
+    assert.equal(await savedRaw.getAttribute('aria-pressed'),'true');
+    assert.equal(await savedPrice.evaluate(canvas=>{
+      const dataset = Chart.getChart(canvas).data.datasets[0];
+      return dataset.data[0]===dataset._raw[0];
+    }),true,'the saved Price toggle redraws the plotted values');
+    assert.equal(await page.locator('#rc-results [data-rc-price-scale][aria-pressed=true]').textContent(),activeMainScale);
+    const savedChangeType = savedCards.nth(1).getByRole('group',{name:'Rolling change type'});
+    const otherChangeType = savedCards.nth(2).getByRole('group',{name:'Rolling change type'});
+    const selectedChange = await otherChangeType.locator('[aria-pressed=true]').textContent();
+    const newChange = selectedChange==='Absolute Change' ? '% Change' : 'Absolute Change';
+    await savedChangeType.getByRole('button',{name:newChange,exact:true}).click();
+    assert.equal(await savedChangeType.locator('[aria-pressed=true]').textContent(),newChange);
+    assert.equal(await otherChangeType.locator('[aria-pressed=true]').textContent(),selectedChange,'rolling toggles are independent');
+    assert.equal(calls.length,beforeZoom,'saved chart toggles use cached prices');
+
     const beforeReopen = calls.length;
     await page.reload();
     await savedSection.getByRole('button',{name:'Refresh',exact:true}).waitFor();
-    await page.waitForFunction(()=>document.querySelectorAll('.rc-saved-chart canvas').length===3);
-    assert.equal(await savedCards.count(),2,'saved charts survive reload');
+    await page.waitForFunction(()=>document.querySelectorAll('.rc-saved-chart canvas').length===4);
+    assert.equal(await savedCards.count(),3,'saved charts survive reload');
+    assert.equal(await savedRaw.getAttribute('aria-pressed'),'true','saved price scale survives reopening');
+    assert.equal(await savedChangeType.locator('[aria-pressed=true]').textContent(),newChange,'saved rolling mode survives reopening');
     assert.equal(calls.length,beforeReopen+1,'opening saves with matching dates uses one cache request');
     assert.equal(calls.at(-1).searchParams.get('cache_only'),'1','reopening charts reads the cache only');
     const savedLastPrice = async () => savedCards.first().locator('canvas').first().evaluate(canvas=>Chart.getChart(canvas)?.data.datasets[0].data.at(-1));
@@ -729,22 +828,46 @@ async function ui() {
     assert.equal(calls.length,beforeRefresh+1,'one Refresh updates charts with matching dates together');
     assert.equal(calls.at(-1).searchParams.has('cache_only'),false);
     assert.ok(await savedLastPrice()>previousPrice,'Refresh redraws the saved chart with new prices');
+    const beforeNarrowing = calls.length;
     await page.fill('#rc-from','2026-03-01'); await page.fill('#rc-to','2026-06-01');
+    assert.equal(await savedCards.first().locator('.rc-saved-details').textContent(),'2026-03-01 to 2026-06-01','the picker updates saved charts before Analyze');
+    await page.waitForTimeout(450);
+    assert.equal(calls.length,beforeNarrowing,'narrowing saved charts uses prices already loaded');
+    await page.fill('#rc-from','2025-11-01');
+    await page.fill('#rc-from','2025-12-01');
+    await page.waitForFunction(()=>Chart.getChart(document.querySelector('.rc-saved-chart canvas'))?.data.labels[0]==='2025-12-01');
+    assert.equal(calls.length,beforeNarrowing+1,'only the final expanded range is requested');
+    assert.equal(calls.at(-1).searchParams.get('from'),'2025-12-01');
+    assert.equal(calls.at(-1).searchParams.get('to'),'2026-06-01');
+    await page.waitForFunction(()=>!document.getElementById('rc-saved-refresh').disabled);
+    await page.fill('#rc-from','2026-03-01');
+    await page.click('#rc-clear'); await add('SPX Index');
     const beforeAnalyzeSaved = calls.length;
     holdSaved = true;
     await analyze();
     assert.equal(await page.locator('#rc-saved-refresh').isDisabled(),true,'Analyze finishes while saved charts are still updating');
-    await page.waitForFunction(()=>document.getElementById('rc-saved-status').textContent.includes('Refreshing'));
+    assert.equal(await page.locator('#rc-saved-status').isVisible(),false,'Analyze keeps background refresh quiet when cached saved prices are visible');
     holdSaved = false;
     heldHistory.splice(0).forEach(resolve=>resolve());
     await page.waitForFunction(()=>!document.getElementById('rc-saved-refresh').disabled);
-    assert.equal(calls.length,beforeAnalyzeSaved+2,'Analyze also refreshes saved charts using their own range');
-    assert.ok(calls.slice(beforeAnalyzeSaved).some(call=>call.searchParams.get('from')==='2026-03-01'));
-    assert.ok(calls.slice(beforeAnalyzeSaved).some(call=>call.searchParams.get('from')==='2026-01-01'));
+    const analyzedCalls = calls.slice(beforeAnalyzeSaved);
+    assert.equal(analyzedCalls.length,2,'Analyze updates both current and saved tickers');
+    assert.deepEqual(analyzedCalls.map(call=>call.searchParams.get('tickers')).sort(),[savedTickers.join(','),'SPX Index']);
+    assert.ok(analyzedCalls.every(call=>call.searchParams.get('from')==='2026-03-01' && call.searchParams.get('to')==='2026-06-01'),'all charts use the latest Analyze dates');
+    assert.ok((await savedCards.locator('.rc-saved-details').allTextContents()).every(label=>label==='2026-03-01 to 2026-06-01'));
+    const beforeCombined = calls.length;
+    await page.fill('#rc-from','2025-01-02');
+    await page.waitForFunction(()=>Chart.getChart(document.querySelector('.rc-saved-chart canvas'))?.data.labels[0]==='2025-01-02');
+    await ready();
+    assert.equal(calls.length,beforeCombined+1,'one request covers the expanded range for main and saved charts');
+    assert.deepEqual(new Set(calls.at(-1).searchParams.get('tickers').split(',')),new Set(['SPX Index',...savedTickers]));
+    await page.fill('#rc-from','2026-03-01');
     await savedCards.first().getByRole('button',{name:'Remove',exact:true}).click();
-    assert.equal(await savedCards.count(),1);
+    assert.equal(await savedCards.count(),2);
     await page.reload();
-    await page.waitForFunction(()=>document.querySelectorAll('.rc-saved-chart').length===1);
+    await page.waitForFunction(()=>document.querySelectorAll('.rc-saved-chart').length===2);
+    await page.waitForFunction(()=>Chart.getChart(document.querySelector('.rc-saved-chart canvas'))?.data.labels.at(-1)==='2026-06-01');
+    assert.match(await savedCards.first().locator('.rc-saved-details').textContent(),/2026-03-01 to 2026-06-01/);
     assert.deepEqual(unexpected,[]); assert.deepEqual(pageErrors,[]);
     assert.deepEqual([...served].sort(),[...allowed].sort());
     assert.ok(calls.every(url=>!url.searchParams.has('predecessor')));

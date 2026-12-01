@@ -1,7 +1,7 @@
 /* Local JCAP tokens: independent of the Risk application styles. */
 :root { --bg:#F7F7F8; --card:#FFFFFF; --border:#E5E7EB; --text:#000000; --muted:#666666; --navy:#2C3040; --accent:#FF462A; font-family:Arial,Helvetica,sans-serif; color:var(--text); background:var(--bg); }
 * { box-sizing:border-box; }
-body { margin:0 auto; max-width:1600px; padding:24px 32px 40px; }
+body { margin:0 auto; max-width:1712px; padding:24px 32px 40px; }
 .rc-header { display:flex; gap:20px; align-items:center; margin-bottom:28px; border-bottom:2px solid var(--navy); padding-bottom:20px; }
 .rc-brand { font-size:28px; font-weight:700; color:var(--accent); letter-spacing:1px; }
 h1 { font-size:22px; margin:0 0 5px; font-weight:600; }
@@ -160,9 +160,11 @@ button:disabled { cursor:wait; opacity:.55; }
 
 #rc-saved { margin:0 0 24px; }
 #rc-saved-title { margin:0; font-size:15px; }
-#rc-saved-list { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
-.rc-saved-chart { min-width:0; margin-top:12px; }
+#rc-saved-list { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; gap:16px; margin-top:12px; }
+.rc-saved-chart { min-width:0; margin-top:0; }
+.rc-saved-chart .rc-chart-body { overflow:hidden; }
+.rc-saved-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:8px; margin-left:auto; }
+@media(max-width:900px) { #rc-saved-list { grid-template-columns:minmax(0,1fr); } }
 .rc-saved-details { margin:8px 0; font-size:11px; color:var(--muted); overflow-wrap:anywhere; }
-.rc-saved-chart .rc-chart-body { height:220px; }
-.rc-saved-chart .rc-drawdown-body { height:140px; }
-@media(max-width:1050px) { #rc-saved-list { grid-template-columns:minmax(0,1fr); } }
+
+canvas.rc-chart-dragging { cursor:grabbing; }
